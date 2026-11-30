@@ -168,6 +168,39 @@ test('todos falham sem cópia: 502 no-store', async () => {
   const res = await worker.fetch(req('/v1/perigos/1250/687'));
   assert.equal(res.status, 502);
   assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.equal(res.headers.get('content-type'), 'application/json');
+  assert.deepEqual(await res.json(), { erro: 'upstream error' });
+});
+
+test('gravação vai para ctx.waitUntil quando existe; sem ctx, é aguardada', async () => {
+  const a = montar([{ body: OK }]);
+  const pend = [];
+  const res = await a.worker.fetch(req('/v1/perigos/1250/687'), {}, { waitUntil: (p) => pend.push(p) });
+  assert.equal(res.status, 200);
+  assert.equal(pend.length, 1);
+  await Promise.all(pend);
+  assert.equal(a.armazem.gravacoes, 1);
+  const b = montar([{ body: OK }]);
+  await b.worker.fetch(req('/v1/perigos/1250/687'));
+  assert.equal(b.armazem.gravacoes, 1);
+});
+
+test('falha na gravação via waitUntil não vira rejeição', async () => {
+  const armazem = { async ler() { return null; }, async gravar() { throw new Error('x'); } };
+  const { worker } = montar([{ body: OK }], { armazem });
+  const pend = [];
+  const res = await worker.fetch(req('/v1/perigos/1250/687'), {}, { waitUntil: (p) => pend.push(p) });
+  assert.equal(res.status, 200);
+  await Promise.all(pend); // não rejeita
+});
+
+test('corpo maior que 1.900.000 caracteres: servido 200 mas não gravado', async () => {
+  const grande = JSON.stringify({ elements: [], pad: 'x'.repeat(1_900_000) });
+  const { worker, armazem } = montar([{ body: grande }]);
+  const res = await worker.fetch(req('/v1/perigos/1250/687'));
+  assert.equal(res.status, 200);
+  assert.equal((await res.text()).length, grande.length);
+  assert.equal(armazem.gravacoes, 0);
 });
 
 test('armazém que falha ao ler vale como ausente; ao gravar, a resposta continua 200', async () => {

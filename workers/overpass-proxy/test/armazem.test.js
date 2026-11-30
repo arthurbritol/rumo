@@ -4,18 +4,24 @@ import { ArmazemTile, armazemDoBinding } from '../src/armazem.js';
 
 function criar() {
   const mapa = new Map();
-  const ctx = { storage: { async get(k) { return mapa.get(k); }, async put(k, v) { mapa.set(k, v); } } };
+  const ctx = {
+    storage: {
+      async get(k) { return new Map(k.filter((x) => mapa.has(x)).map((x) => [x, mapa.get(x)])); },
+      async put(o) { for (const [k, v] of Object.entries(o)) mapa.set(k, v); },
+    },
+  };
   return new ArmazemTile(ctx);
 }
 
 test('ArmazemTile: GET sem cópia é 404; PUT grava e GET devolve', async () => {
   const a = criar();
   assert.equal((await a.fetch(new Request('https://armazem/', { method: 'GET' }))).status, 404);
-  const put = await a.fetch(new Request('https://armazem/', { method: 'PUT', body: JSON.stringify({ guardadoEm: 5, corpo: '{"elements":[]}' }) }));
+  const put = await a.fetch(new Request('https://armazem/', { method: 'PUT', headers: { 'x-guardado-em': '5' }, body: '{"elements":[]}' }));
   assert.equal(put.status, 204);
   const res = await a.fetch(new Request('https://armazem/', { method: 'GET' }));
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { guardadoEm: 5, corpo: '{"elements":[]}' });
+  assert.equal(res.headers.get('x-guardado-em'), '5');
+  assert.equal(await res.text(), '{"elements":[]}');
 });
 
 test('ArmazemTile: PUT inválido é 400 e outros métodos 405', async () => {

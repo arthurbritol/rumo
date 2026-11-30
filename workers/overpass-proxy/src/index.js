@@ -15,6 +15,8 @@ const ROTA = /^\/v1\/(perigos|lugares)\/(\d{1,5})\/(\d{1,5})$/;
 const TTL_FRESCA_S = { perigos: 24 * 3600, lugares: 7 * 24 * 3600 };
 const TTL_ANTIGA_MS = 30 * 24 * 3600 * 1000;
 const PAUSA_ESPELHO_MS = 10 * 60_000;
+// Limite de um valor no Durable Object é ~2 MB; acima disso nem tenta gravar (a resposta sai normal).
+const MAX_GRAVAR = 1_900_000;
 
 function texto(status, corpo, extra = {}) {
   return new Response(corpo, { status, headers: { 'content-type': 'text/plain; charset=utf-8', ...extra } });
@@ -89,7 +91,7 @@ export function criarWorker({ fetchFn, armazem, agora, tempoEspelhoMs = 8_000, t
   }
 
   return {
-    async fetch(request, env) {
+    async fetch(request, env, ctx) {
       if (request.method !== 'GET' && request.method !== 'HEAD') return texto(405, 'method not allowed');
       const metodo = request.method;
       const url = new URL(request.url);
@@ -121,14 +123,24 @@ export function criarWorker({ fetchFn, armazem, agora, tempoEspelhoMs = 8_000, t
 
       const corpo = await buscar(consulta(tipo, ix, iy));
       if (corpo !== null) {
-        try {
-          await arm.gravar(chave, { guardadoEm: agora(), corpo });
-        } catch { /* falha ao gravar não derruba a resposta */ }
+        if (corpo.length <= MAX_GRAVAR) {
+          // Fora do caminho da resposta; falha de gravação nunca aparece.
+          const gravacao = (async () => {
+            try {
+              await arm.gravar(chave, { guardadoEm: agora(), corpo });
+            } catch { /* falha ao gravar não derruba a resposta */ }
+          })();
+          if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(gravacao);
+          else await gravacao;
+        }
         return json(corpo, 'fresco', `public, max-age=${TTL_FRESCA_S[tipo]}`, metodo);
       }
 
       if (copia) return json(copia.corpo, 'antigo', 'no-store', metodo);
-      return texto(502, 'upstream error', { 'cache-control': 'no-store' });
+      return new Response(JSON.stringify({ erro: 'upstream error' }), {
+        status: 502,
+        headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+      });
     },
   };
 }
