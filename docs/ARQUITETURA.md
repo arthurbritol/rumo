@@ -294,6 +294,43 @@ Fonte principal dos avisos de perigo; o Overpass vira reserva. Dados de [murkiri
 - **Sentido**: `direction_deg` do Pardal vale como sentido de verdade (`PerigoPonto.sentido`); aviso só se o rumo estiver a até 60° dele. OSM continua valendo só como eixo. Confirmado no README do Pardal: `direction_deg` é o "rumo do trânsito que o radar fiscaliza" (não para onde a câmera aponta), então não há inversão. Radar de trecho sem `direction_deg` usa o rumo entrada→fim com tolerância de 100° e fala "média de X km/h" ("acima da média" quando a velocidade passa). Linha de CSV com número de campos diferente do cabeçalho é descartada.
 - **Privacidade**: o app só baixa arquivos públicos de estado inteiro (catálogo e zips do GitHub Releases) e não envia posição: a UF é escolhida localmente pelo bbox do catálogo. O servidor vê só o que qualquer download HTTPS expõe (IP, `User-Agent` com a versão do app). Com o Pardal baixado, o Overpass deixa de receber consultas por posição naquelas UFs. O app não republica o banco.
 
+## Sugestões de lugares do rolê
+
+Dentro do rolê em grupo (seção "Amigos e rolê"), a tela do rolê sugere onde comer, beber e passear dentro do alcance
+do grupo, e o mapa mostra os mesmos lugares como pinos. Sem servidor próprio e sem conta extra: a fonte é o
+OpenStreetMap via Overpass. Desenho completo na
+[spec](superpowers/specs/2026-11-30-sugestoes-de-lugares-do-role-design.md); roteiro de teste em
+[TESTES-MANUAIS-LUGARES.md](TESTES-MANUAIS-LUGARES.md).
+
+- **`:navigation`, pacote `app.hunter.nav.lugares`** (JVM puro, testado): `Lugar.kt` (`TipoLugar` comida, bebida ou
+  passeio; `FaixaPreco` `$`, `$$`, `$$$`; `Lugar`, `LugarComDistancia`), `LugarTags.kt` (classifica pelas etiquetas do
+  OSM e só aceita lugar com nome; `faixasAceitas`, `menorOrcamento`, `filtrarOrdenar` por distância),
+  `LugarOverpass.kt` (`OverpassLugarSource`: espelhos, pausa e `Retry-After` como a fonte dos perigos; consulta
+  `amenity`, `tourism`, `leisure`, `natural` e `historic` com `["name"]` e `out center tags`), `LugarCache.kt`
+  (`ArquivoLugarCache`) e `LugarRepositorio.kt` (`centroDoGrupo`, `quadradosNoRaio`, `carregar`).
+- **`:app`**: `social/LugaresDoRoleViewModel` (estados `SEM_ALCANCE`, `SEM_ORCAMENTO`, `SEM_POSICAO`, `CARREGANDO`,
+  `OK`, `VAZIO`, `ERRO`, `OFFLINE`), `ui/LugaresSection`/`LugarCard` (lista na tela do rolê), `ui/LugarMarkers` e
+  `HunterMap` (camada de pinos; o cartão do lugar fica sobre o mapa).
+- **Fluxo**: o centro é a média das posições ao vivo de quem aceitou o rolê (ou a sua, se for só você); o raio é o
+  alcance do rolê, ampliado por "Ver mais longe" em passos de 25, 50, 100 km e o alcance. O repositório varre os
+  quadrados de 0,1° que tocam o círculo, do centro para fora, um por vez, com intervalo mínimo e recuo exponencial
+  após falha; cada quadrado novo publica um resultado parcial (a lista cresce enquanto carrega). Cache válido não vai
+  à rede. Erro ou offline mostra "Tentar de novo".
+- **Filtro de preço**: pelo menor orçamento do rolê, para ninguém ficar de fora: abaixo de R$ 120 só `$`; de 120 a
+  300 `$` e `$$`; a partir de 300 todas. A faixa é estimada pelo tipo de lugar (não é preço real); o horário de
+  funcionamento é só o texto cru do OSM.
+- **Cache `lugares-v1`**: arquivos `lugares-v1/{ix}_{iy}.json` na pasta de cache do app, um por quadrado de 0,1°,
+  versionados, gravados de forma atômica e válidos por 30 dias; arquivo corrompido ou de outra versão vale como
+  ausente. Sem Room. Sem rede ou em recuo, usa o cache mesmo vencido e o estado fica `OFFLINE` ("Sem conexão", mostra
+  o último dado).
+- **Pinos no mapa**: aparecem só nas abas Mapa e Amigos; tocar num pino abre o cartão sobre o mapa com "Ir até lá",
+  que abre a prévia da rota até o lugar.
+- **Privacidade**: para o Overpass vai só o retângulo do quadrado de 0,1° (caixa de coordenadas arredondada); nunca a
+  posição exata, o id do rolê, os orçamentos ou quem participa. Nada é enviado ao Firebase nem ao servidor do rolê
+  por perto.
+- **Limites**: a cobertura do OpenStreetMap é incompleta (lugar real pode faltar e o dado pode estar velho); alcance
+  grande significa muitos quadrados, por isso a busca é progressiva, só amplia por ação do usuário e é cancelável.
+
 ## Serviços externos
 
 | Serviço | Uso |
@@ -301,7 +338,7 @@ Fonte principal dos avisos de perigo; o Overpass vira reserva. Dados de [murkiri
 | OpenFreeMap | Tiles vetoriais e estilos (claro e escuro) |
 | Valhalla (valhalla1.openstreetmap.de) | Rotas para moto, com alternativas e paradas |
 | Photon (photon.komoot.io) | Busca de endereços e lugares |
-| Overpass | Postos de combustível (`amenity=fuel`) sob demanda e radares, lombadas e travessias de trem (cache por quadrado de 0,1°, 30 dias) |
+| Overpass | Lugares do rolê (comida, bebida e passeios; só o retângulo do quadrado de 0,1°), postos de combustível (`amenity=fuel`) sob demanda e radares, lombadas e travessias de trem (cache por quadrado de 0,1°, 30 dias) |
 | Pardal (GitHub Releases) | Catálogo e zips por estado de radares, lombadas e pontos de atenção (arquivos públicos, baixados no Wi-Fi e guardados no aparelho); reserva: Overpass |
 | Dados Abertos ANP / GitHub Releases | Série histórica de preços de combustíveis compactada (`anp-fuel-latest.json.gz`) |
 | Cloudflare Workers + Durable Objects (plano gratuito), `workers/nearby` | Rolê por perto: posições aproximadas, encontros, bloqueios e denúncias em tempo real |

@@ -64,6 +64,7 @@ conta (tudo no celular); com conta opcional, seus dados ficam guardados na nuvem
   amizade ou bloquear, e escolher se você aparece na busca (Perfil).
 - Rolê em grupo: até 10 pessoas, cada uma informa quanto quer gastar; o app mostra a média e até onde o grupo
   vai com o custo por km de cada um. O rolê some sozinho em 7 dias.
+- Sugestões de lugares: a tela do rolê lista onde comer, beber e passear dentro do alcance do grupo, só com o que cabe no menor orçamento, e o mapa mostra pinos (o toque abre o cartão com "Ir até lá"). Dados do OpenStreetMap, cobertura incompleta, faixa de preço estimada. Roteiro: [docs/TESTES-MANUAIS-LUGARES.md](docs/TESTES-MANUAIS-LUGARES.md).
 - Exige publicar as regras e o TTL no Firebase: [docs/FIREBASE.md](docs/FIREBASE.md). Roteiro de teste com duas
   contas: [docs/TESTES-MANUAIS-AMIGOS.md](docs/TESTES-MANUAIS-AMIGOS.md).
 
