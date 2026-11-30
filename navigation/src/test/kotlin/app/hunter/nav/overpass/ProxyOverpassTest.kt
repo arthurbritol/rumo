@@ -96,6 +96,36 @@ class ProxyOverpassTest {
         assertEquals(2, http.chamadas.size)
     }
 
+    @Test fun `perigos 404 do proxy cai nos espelhos sem pausar o proxy`() = runTest {
+        var falha = true
+        val http = FakeHttp { if (falha) throw HttpFailure(404, "HTTP 404") else radar }
+        val esp = FakePerigos()
+        val src = PerigoProxyOuEspelhos(ProxyOverpass("https://p", http) { 0L }, esp)
+        src.buscar(tile)
+        assertEquals(1, esp.chamadas)
+        falha = false
+        assertEquals(listOf("n7"), src.buscar(TileId(1, 1)).map { it.id })
+        assertEquals(1, esp.chamadas)
+        assertEquals(2, http.chamadas.size)
+    }
+
+    @Test fun `lugares 404 cai nos espelhos sem pausar e 500 pausa`() = runTest {
+        val http404 = FakeHttp { throw HttpFailure(404, "HTTP 404") }
+        val esp = FakeLugares()
+        val src = LugarProxyOuEspelhos(ProxyOverpass("https://p", http404) { 0L }, esp)
+        src.buscar(tile)
+        src.buscar(tile)
+        assertEquals(2, esp.chamadas)
+        assertEquals(2, http404.chamadas.size)
+        val http500 = FakeHttp { throw HttpFailure(500, "HTTP 500") }
+        val esp2 = FakeLugares()
+        val src2 = LugarProxyOuEspelhos(ProxyOverpass("https://p", http500) { 0L }, esp2)
+        src2.buscar(tile)
+        src2.buscar(tile)
+        assertEquals(2, esp2.chamadas)
+        assertEquals(1, http500.chamadas.size)
+    }
+
     @Test fun `perigos corpo invalido ou remark cai nos espelhos e marca de lado`() = runTest {
         for (corpo in listOf("<html>oops</html>", """{"elements":[],"remark":"runtime error: Query timed out"}""")) {
             val http = FakeHttp { corpo }
