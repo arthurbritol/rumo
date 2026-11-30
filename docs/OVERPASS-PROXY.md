@@ -46,8 +46,9 @@ Sem o endereço configurado, o app continua funcionando: usa os servidores públ
    `x-rumo-origem: cache`. (Outras respostas: `404` fora do Brasil ou rota errada, `502` se nenhum espelho respondeu e não
    há cópia.) Para lugares, use `/v1/lugares/1250/687`.
 6. **Ligar no app**: em *Settings → Secrets and variables → Actions → Variables → New repository variable*:
-   `OVERPASS_PROXY_URL` = o endereço (sem barra no final). Gere uma release nova (qualquer mudança no app na `main` faz
-   isso); a partir dela o app pede ao servidor primeiro.
+   `OVERPASS_PROXY_URL` = o endereço (sem barra no final). O `release.yml` repassa a variável ao app na hora de montar o APK:
+   depois de criá-la, a próxima release (qualquer mudança no app na `main` gera uma) já usa o servidor, que o app pede
+   primeiro, caindo nos servidores públicos se ele falhar.
 
 ## Desligar
 
@@ -57,6 +58,5 @@ painel da Cloudflare (Workers & Pages → rumo-overpass → Settings → Delete)
 
 ## Acompanhar o uso
 
-No painel da Cloudflare (Workers & Pages → rumo-overpass → Metrics) aparecem as requisições e os erros. A cota gratuita de
-Workers é de 100.000 requisições por dia, bem acima do que o app deve gerar, já que quem está na mesma região divide as
-respostas guardadas.
+No painel da Cloudflare (Workers & Pages → rumo-overpass → Metrics) aparecem as requisições e os erros. O plano gratuito da Cloudflare tem cota diária de requisições (hoje, 100.000 por dia para Workers) e limites próprios
+para Durable Objects; confira no painel. Quem está na mesma região divide as respostas guardadas, o que reduz as consultas.

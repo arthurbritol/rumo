@@ -331,6 +331,31 @@ OpenStreetMap via Overpass. Desenho completo na
 - **Limites**: a cobertura do OpenStreetMap é incompleta (lugar real pode faltar e o dado pode estar velho); alcance
   grande significa muitos quadrados, por isso a busca é progressiva, só amplia por ação do usuário e é cancelável.
 
+## Proxy do Overpass
+
+Servidor intermediário entre o app e o Overpass, para o app não depender dos servidores públicos (que limitam e caem).
+Cloudflare Worker em `workers/overpass-proxy`, publicado pelo workflow `deploy-overpass-proxy.yml`; passo a passo do dono em
+[OVERPASS-PROXY.md](OVERPASS-PROXY.md). Desenho em [spec](superpowers/specs/2026-11-30-proxy-overpass-design.md).
+
+- **Rota**: `GET /v1/{perigos|lugares}/{ix}/{iy}`, quadrado de 0,1° dentro do Brasil; devolve o JSON cru do Overpass.
+  Só há consultas fixas (iguais às do app), sem consulta livre e sem segredo ou token.
+- **Armazém**: um Durable Object com SQLite por quadrado (`ARMAZEM`/`ArmazemTile`; a Cache API não guarda nada em
+  `workers.dev`). Cópia fresca por 24 h (perigos) ou 7 dias (lugares) responde na hora; vencida, o Worker pergunta aos
+  espelhos (overpass-api.de, maps.mail.ru, overpass.kumi.systems, nessa ordem; o que falha fica de lado 10 min) e guarda a
+  resposta. Se todos falham, devolve a cópia antiga de até 30 dias; sem nada, 502. O cabeçalho `x-rumo-origem` diz
+  `cache`, `fresco` ou `antigo`.
+- **Lado do app** (`app.hunter.nav.overpass`, módulo `:navigation`): `ProxyOverpass` (cliente, uma instância para perigos
+  e lugares), `PerigoProxyOuEspelhos` e `LugarProxyOuEspelhos` (fontes compostas, ligadas no `HunterApp`). O app tenta o
+  proxy primeiro; falha de rede, HTTP ruim, JSON inválido ou `remark` põe o proxy de lado por 5 min e a consulta cai nos
+  servidores públicos como antes. Cancelar a coroutine não conta como falha. O endereço vem de
+  `BuildConfig.OVERPASS_PROXY_URL` (propriedade Gradle `overpassProxyUrl`, a variável `OVERPASS_PROXY_URL` do repositório
+  no `release.yml`); vazio ou que não seja http(s) = proxy desligado.
+- **Privacidade**: o proxy recebe só os índices inteiros do quadrado de 0,1° (nunca a posição exata, o rolê ou a conta);
+  é o mesmo dado que já ia ao Overpass. A resposta é pública e igual para todos.
+- **O que o dono precisa fazer**: publicar o Worker (push na `main` ou *Run workflow*; segredos `CLOUDFLARE_API_TOKEN` e
+  `CLOUDFLARE_ACCOUNT_ID`), criar a variável `OVERPASS_PROXY_URL` e gerar uma release. Sem isso o app usa os servidores
+  públicos direto.
+
 ## Serviços externos
 
 | Serviço | Uso |
@@ -339,6 +364,7 @@ OpenStreetMap via Overpass. Desenho completo na
 | Valhalla (valhalla1.openstreetmap.de) | Rotas para moto, com alternativas e paradas |
 | Photon (photon.komoot.io) | Busca de endereços e lugares |
 | Overpass | Lugares do rolê (comida, bebida e passeios; só o retângulo do quadrado de 0,1°), postos de combustível (`amenity=fuel`) sob demanda e radares, lombadas e travessias de trem (cache por quadrado de 0,1°, 30 dias) |
+| Cloudflare Workers + Durable Objects (plano gratuito), `workers/overpass-proxy` | Proxy do Overpass: guarda por quadrado as respostas de perigos e lugares; o app cai nos servidores públicos se ele falhar |
 | Pardal (GitHub Releases) | Catálogo e zips por estado de radares, lombadas e pontos de atenção (arquivos públicos, baixados no Wi-Fi e guardados no aparelho); reserva: Overpass |
 | Dados Abertos ANP / GitHub Releases | Série histórica de preços de combustíveis compactada (`anp-fuel-latest.json.gz`) |
 | Cloudflare Workers + Durable Objects (plano gratuito), `workers/nearby` | Rolê por perto: posições aproximadas, encontros, bloqueios e denúncias em tempo real |
