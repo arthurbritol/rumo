@@ -30,6 +30,8 @@ android {
         fun quoted(name: String) = "\"" + ((project.findProperty(name) as String?) ?: "").trim().replace("\"", "") + "\""
         buildConfigField("String", "TRAFFIC_TILE_URL", quoted("trafficTileUrl"))
         buildConfigField("String", "TRAFFIC_TOKEN", quoted("trafficToken"))
+        // Proxy do Overpass (Worker em workers/overpass-proxy): vazio = o app consulta só os servidores públicos, como antes.
+        buildConfigField("String", "OVERPASS_PROXY_URL", quoted("overpassProxyUrl"))
         // Rolê por perto: endereço do Worker nearby (vem do CI pela variável NEARBY_URL; vazio = recurso desligado).
         buildConfigField("String", "NEARBY_URL", quoted("nearbyUrl"))
     }

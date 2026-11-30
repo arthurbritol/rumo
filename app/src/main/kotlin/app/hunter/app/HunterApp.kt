@@ -18,6 +18,9 @@ import app.hunter.nav.UrlConnectionHttp
 import app.hunter.nav.lugares.ArquivoLugarCache
 import app.hunter.nav.lugares.LugarRepositorio
 import app.hunter.nav.lugares.OverpassLugarSource
+import app.hunter.nav.overpass.LugarProxyOuEspelhos
+import app.hunter.nav.overpass.PerigoProxyOuEspelhos
+import app.hunter.nav.overpass.ProxyOverpass
 import app.hunter.nav.perigos.PerigoStatus
 import app.hunter.trips.data.RoomTripStore
 import app.hunter.trips.data.TripDao
@@ -58,12 +61,26 @@ class HunterApp : Application(), TripsGraph {
      * mínimo entre consultas são dela. Cache em `files/lugares-v1`.
      */
     val lugarRepositorio: LugarRepositorio by lazy {
+        val espelhos = OverpassLugarSource(
+            UrlConnectionHttp(userAgent = PerigoStatus.userAgent(BuildConfig.VERSION_NAME), connectTimeoutMs = 6_000, readTimeoutMs = 25_000, attempts = 1),
+        )
         LugarRepositorio(
-            source = OverpassLugarSource(
-                UrlConnectionHttp(userAgent = PerigoStatus.userAgent(BuildConfig.VERSION_NAME), connectTimeoutMs = 6_000, readTimeoutMs = 25_000, attempts = 1),
-            ),
+            source = proxyOverpass?.let { LugarProxyOuEspelhos(it, espelhos) } ?: espelhos,
             cache = ArquivoLugarCache(filesDir),
         )
+    }
+
+    /**
+     * Proxy do Overpass (um só, para perigos e lugares: a pausa de 5 min após falha vale para os dois). Nulo sem
+     * `OVERPASS_PROXY_URL` válida: aí tudo segue direto nos servidores públicos, como antes. O Worker responde em até ~22 s.
+     */
+    private val proxyOverpass: ProxyOverpass? by lazy {
+        BuildConfig.OVERPASS_PROXY_URL.trim().takeIf { it.startsWith("http://") || it.startsWith("https://") }?.let {
+            ProxyOverpass(
+                it,
+                UrlConnectionHttp(userAgent = PerigoStatus.userAgent(BuildConfig.VERSION_NAME), connectTimeoutMs = 6_000, readTimeoutMs = 25_000, attempts = 1),
+            )
+        }
     }
 
     /** Conta e sincronização (uma por processo). */
@@ -87,7 +104,9 @@ class HunterApp : Application(), TripsGraph {
         super.onCreate()
         ReminderWorker.schedule(this)
         // Avisos de radar/lombada: cache em disco, interruptores salvos e (depois) o repositório já usável pelo serviço.
-        app.hunter.app.perigos.PardalGraph.iniciar(this, BuildConfig.VERSION_NAME)
+        app.hunter.app.perigos.PardalGraph.iniciar(this, BuildConfig.VERSION_NAME) { espelhos ->
+            proxyOverpass?.let { PerigoProxyOuEspelhos(it, espelhos) } ?: espelhos
+        }
         PerigoStatus.definirCategorias(PerigoPrefs.ler(getSharedPreferences("app", MODE_PRIVATE)))
         if (AccountConfig.isAvailable(this)) account.start()
         FuelPriceSyncWorker.scheduleWeeklySync(this)

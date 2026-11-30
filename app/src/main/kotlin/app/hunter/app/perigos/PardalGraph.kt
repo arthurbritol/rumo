@@ -5,6 +5,7 @@ import android.content.Context
 import app.hunter.nav.perigos.PardalArmazenamento
 import app.hunter.nav.perigos.PardalAtualizador
 import app.hunter.nav.perigos.PardalSource
+import app.hunter.nav.perigos.PerigoSource
 import app.hunter.nav.perigos.PerigoStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +42,7 @@ object PardalGraph {
     }
 
     /** Cria tudo e também o repositório de perigos (com o Pardal como fonte local). Chamar uma vez, em `Application.onCreate`. */
-    fun iniciar(app: Application, versaoApp: String) {
+    fun iniciar(app: Application, versaoApp: String, envolverFonte: (PerigoSource) -> PerigoSource = { it }) {
         if (gatilho != null) return
         val prefs = app.getSharedPreferences("app", Context.MODE_PRIVATE)
         val armazenamento = PardalArmazenamento(java.io.File(app.filesDir, "pardal-v1"))
@@ -52,7 +53,7 @@ object PardalGraph {
         val rede = RedePoliticaAndroid(app)
         val repositorioPronto = { PerigoStatus.repositorio }
 
-        PerigoStatus.iniciar(app.filesDir, versaoApp, local = fonte, pardalAtivo = { PerigoPrefs.pardalAtivo(prefs) })
+        PerigoStatus.iniciar(app.filesDir, versaoApp, local = fonte, pardalAtivo = { PerigoPrefs.pardalAtivo(prefs) }, envolverFonte = envolverFonte)
 
         val atu = PardalAtualizador(
             armazenamento = armazenamento,

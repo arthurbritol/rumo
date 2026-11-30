@@ -36,6 +36,8 @@ object PerigoStatus {
         /** Pardal (radares/lombadas/pontos de atenção baixados); nulo = só Overpass. */
         local: PardalSource? = null,
         pardalAtivo: () -> Boolean = { true },
+        /** Deixa o app envolver a fonte do Overpass (proxy com queda para os espelhos); padrão: a fonte como está. */
+        envolverFonte: (PerigoSource) -> PerigoSource = { it },
     ) {
         if (repo != null) return
         val cache = ArquivoPerigoCache(dirCache)
@@ -43,8 +45,10 @@ object PerigoStatus {
         // Limpeza de arquivos antigos fora da thread principal.
         scope.launch(Dispatchers.IO) { runCatching { cache.limpar(System.currentTimeMillis()) } }
         repo = PerigoRepositorio(
-            source = OverpassPerigoSource(
-                UrlConnectionHttp(userAgent = userAgent(versaoApp), connectTimeoutMs = 6_000, readTimeoutMs = 25_000, attempts = 1),
+            source = envolverFonte(
+                OverpassPerigoSource(
+                    UrlConnectionHttp(userAgent = userAgent(versaoApp), connectTimeoutMs = 6_000, readTimeoutMs = 25_000, attempts = 1),
+                ),
             ),
             cache = cache,
             scope = scope,
