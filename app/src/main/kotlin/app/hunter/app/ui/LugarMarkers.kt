@@ -21,6 +21,23 @@ fun lugarIconId(t: TipoLugar): String = when (t) {
 /** Os pinos e o cartão só valem no Mapa ou em Amigos (onde o rolê abre) e fora da navegação; nas outras abas ficariam parados. */
 fun lugaresVisiveis(tab: Tab, navegando: Boolean): Boolean = !navegando && (tab == Tab.Map || tab == Tab.Friends)
 
+/**
+ * O cartão do lugar escolhido só aparece com o mapa ocioso e nenhum outro cartão/painel na faixa de baixo (prévia, posto, moto,
+ * proposta, encontro, busca, gravação). A seleção não muda: o cartão volta quando o outro some.
+ */
+fun lugarCardVisivel(
+    temLugar: Boolean,
+    ocioso: Boolean,
+    navegando: Boolean,
+    previa: Boolean,
+    posto: Boolean,
+    moto: Boolean,
+    proposta: Boolean,
+    encontro: Boolean,
+    buscando: Boolean,
+    gravando: Boolean,
+): Boolean = temLugar && ocioso && !navegando && !previa && !posto && !moto && !proposta && !encontro && !buscando && !gravando
+
 /** Um ponto por lugar, só com `icon` e `id`: sem texto no mapa (não depende de fonte) e sem dado de pessoa. */
 fun lugaresFeatures(itens: List<LugarComDistancia>): FeatureCollection =
     FeatureCollection.fromFeatures(itens.map { i ->

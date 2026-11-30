@@ -787,9 +787,14 @@ fun MapScreen(
 
         // Cartão do lugar escolhido (pino ou lista): o mesmo cartão da lista, com "Ir até lá" e "Fechar". Some com prévia de rota aberta.
         val lugarEscolhido = lugares.firstOrNull { it.lugar.id == lugarSelecionadoId }
-        if (lugarEscolhido != null && !navigating && preview == null && selectedFuelStation == null && rider == null) {
+        if (lugarCardVisivel(
+                temLugar = lugarEscolhido != null, ocioso = el.ocioso, navegando = navigating, previa = preview != null,
+                posto = selectedFuelStation != null, moto = rider != null, proposta = nearbyCardShown,
+                encontro = encounterCardShown, buscando = searching, gravando = rec.isRecording,
+            )
+        ) {
             LugarCard(
-                item = lugarEscolhido,
+                item = lugarEscolhido!!,
                 selecionado = true,
                 onSelecionar = {},
                 onIr = onIrAoLugar,

@@ -53,6 +53,26 @@ class LugarMarkersTest {
     }
 
     @Test
+    fun `cartao do lugar some com qualquer outro cartao ou painel`() {
+        fun v(
+            temLugar: Boolean = true, ocioso: Boolean = true, navegando: Boolean = false, previa: Boolean = false,
+            posto: Boolean = false, moto: Boolean = false, proposta: Boolean = false, encontro: Boolean = false,
+            buscando: Boolean = false, gravando: Boolean = false,
+        ) = lugarCardVisivel(temLugar, ocioso, navegando, previa, posto, moto, proposta, encontro, buscando, gravando)
+        assertTrue(v())
+        assertEquals(false, v(temLugar = false))
+        assertEquals(false, v(ocioso = false))
+        assertEquals(false, v(navegando = true))
+        assertEquals(false, v(previa = true))
+        assertEquals(false, v(posto = true))
+        assertEquals(false, v(moto = true))
+        assertEquals(false, v(proposta = true))
+        assertEquals(false, v(encontro = true))
+        assertEquals(false, v(buscando = true))
+        assertEquals(false, v(gravando = true))
+    }
+
+    @Test
     fun `lista vazia gera colecao vazia`() {
         assertTrue(lugaresFeatures(emptyList()).features().isNullOrEmpty())
     }
