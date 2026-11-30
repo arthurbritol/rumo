@@ -1,0 +1,53 @@
+name: Servidor do Overpass
+
+# Publica o servidor intermediário do Overpass (Cloudflare Worker) em workers/overpass-proxy.
+# Segredos necessários: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID (o servidor não usa chave nem token de app).
+# Sem eles o workflow só roda os testes (passo de publicação é pulado). Passo a passo em docs/OVERPASS-PROXY.md.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "workers/overpass-proxy/**"
+      - ".github/workflows/deploy-overpass-proxy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Testar e publicar
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Testes do servidor
+        working-directory: workers/overpass-proxy
+        run: npm test
+
+      - name: Verificar segredos
+        id: sec
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CF_TOKEN" ] && [ -n "$CF_ACCOUNT" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Segredos da Cloudflare ausentes: servidor do Overpass NÃO foi publicado. Veja docs/OVERPASS-PROXY.md."
+          fi
+
+      - name: Publicar na Cloudflare
+        if: steps.sec.outputs.ok == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: workers/overpass-proxy
+          command: deploy
