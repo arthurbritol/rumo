@@ -15,6 +15,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.hunter.app.social.EstadoLugares
@@ -151,12 +153,20 @@ private fun FiltroChip(texto: String, selecionado: Boolean, onClick: () -> Unit)
     }
 }
 
+/** Cartão do lugar, o mesmo na lista e sobre o mapa. [onFechar] (só sobre o mapa) mostra o botão "Fechar". */
 @Composable
-private fun LugarCard(item: LugarComDistancia, selecionado: Boolean, onSelecionar: (Lugar) -> Unit, onIr: (Lugar) -> Unit) {
+fun LugarCard(
+    item: LugarComDistancia,
+    selecionado: Boolean,
+    onSelecionar: (Lugar) -> Unit,
+    onIr: (Lugar) -> Unit,
+    modifier: Modifier = Modifier,
+    onFechar: (() -> Unit)? = null,
+) {
     val l = item.lugar
     Surface(
         onClick = { onSelecionar(l) },
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
         border = if (selecionado) BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
@@ -182,7 +192,16 @@ private fun LugarCard(item: LugarComDistancia, selecionado: Boolean, onSeleciona
             l.horario?.takeIf { it.isNotBlank() }?.let {
                 Text("Horário: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            RumoSecondaryButton(text = "Ir até lá", onClick = { onIr(l) })
+            RumoSecondaryButton(
+                text = "Ir até lá", onClick = { onIr(l) },
+                modifier = Modifier.semantics { contentDescription = "Ir até ${l.nome}" },
+            )
+            if (onFechar != null) {
+                RumoSecondaryButton(
+                    text = "Fechar", onClick = onFechar,
+                    modifier = Modifier.semantics { contentDescription = "Fechar" },
+                )
+            }
         }
     }
 }

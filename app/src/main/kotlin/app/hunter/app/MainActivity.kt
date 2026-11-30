@@ -73,6 +73,7 @@ import app.hunter.app.account.AuthState
 import app.hunter.app.account.accountViewModelFactory
 import app.hunter.app.social.LugaresDoRoleViewModel
 import app.hunter.app.social.SocialViewModel
+import app.hunter.app.ui.lugaresVisiveis
 import app.hunter.app.ui.rotuloTipo
 import app.hunter.nav.Place
 import androidx.lifecycle.viewmodel.initializer
@@ -468,9 +469,15 @@ private fun HunterRoot(
                 val lugaresUi by lugaresVm.ui.collectAsStateWithLifecycle()
                 MapScreen(
                     vm, friends = friendMarkers, social = socialVm, onAlturaEmbaixo = { embaixoDp = it },
-                    lugares = lugaresUi.itens,
-                    lugarSelecionadoId = lugaresUi.selecionadoId,
+                    // Só no Mapa ou em Amigos e fora da navegação; nas outras abas os pinos ficariam parados (sem novas atualizações).
+                    lugares = if (lugaresVisiveis(tab, nav.active)) lugaresUi.itens else emptyList(),
+                    lugarSelecionadoId = if (lugaresVisiveis(tab, nav.active)) lugaresUi.selecionadoId else null,
                     onLugarClick = lugaresVm::selecionar,
+                    onLugarDeselecionar = { lugaresVm.selecionar(null) },
+                    onIrAoLugar = { lugar ->
+                        tabIndex = Tab.Map.ordinal
+                        vm.previewTo(Place(name = lugar.nome, subtitle = rotuloTipo(lugar.tipo), lat = lugar.lat, lon = lugar.lon))
+                    },
                 )
                 Crossfade(targetState = tab, animationSpec = tween(160), label = "tab") { t ->
                     if (t != Tab.Map) {

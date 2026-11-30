@@ -42,6 +42,17 @@ class LugarMarkersTest {
     }
 
     @Test
+    fun `pinos so no mapa ou em amigos e sem navegacao`() {
+        assertTrue(lugaresVisiveis(Tab.Map, navegando = false))
+        assertTrue(lugaresVisiveis(Tab.Friends, navegando = false))
+        assertEquals(false, lugaresVisiveis(Tab.Map, navegando = true))
+        assertEquals(false, lugaresVisiveis(Tab.Friends, navegando = true))
+        assertEquals(false, lugaresVisiveis(Tab.Trips, navegando = false))
+        assertEquals(false, lugaresVisiveis(Tab.Garage, navegando = false))
+        assertEquals(false, lugaresVisiveis(Tab.Pod, navegando = false))
+    }
+
+    @Test
     fun `lista vazia gera colecao vazia`() {
         assertTrue(lugaresFeatures(emptyList()).features().isNullOrEmpty())
     }

@@ -135,6 +135,9 @@ fun MapScreen(
     lugarSelecionadoId: String? = null,
     /** Toque num pino: a raiz chama o mesmo `selecionar(id)` da lista, então o cartão selecionado é um só. */
     onLugarClick: (String) -> Unit = {},
+    onLugarDeselecionar: () -> Unit = {},
+    /** "Ir até lá" do cartão do lugar: a raiz usa o mesmo caminho da lista (prévia de rota). */
+    onIrAoLugar: (app.hunter.nav.lugares.Lugar) -> Unit = {},
 ) {
     val context = LocalContext.current
     if (social != null) LaunchedEffect(nearbyVm, social) { nearbyVm.convidarAmigo = social::conviteDeEncontro }
@@ -616,6 +619,7 @@ fun MapScreen(
             lugares = lugares,
             lugarSelecionadoId = lugarSelecionadoId,
             onLugarClick = onLugarClick,
+            onLugarDeselecionar = onLugarDeselecionar,
             stateAverages = if (fuelLayerEnabled) stateAverages else emptyList(),
             cityAverages = if (fuelLayerEnabled) cityAverages else emptyList(),
             trafficTileUrl = trafficTileUrl,
@@ -779,6 +783,23 @@ fun MapScreen(
                     Column(embaixo, verticalArrangement = Arrangement.spacedBy(10.dp)) { painelPronto() }
                 }
             }
+        }
+
+        // Cartão do lugar escolhido (pino ou lista): o mesmo cartão da lista, com "Ir até lá" e "Fechar". Some com prévia de rota aberta.
+        val lugarEscolhido = lugares.firstOrNull { it.lugar.id == lugarSelecionadoId }
+        if (lugarEscolhido != null && !navigating && preview == null && selectedFuelStation == null && rider == null) {
+            LugarCard(
+                item = lugarEscolhido,
+                selecionado = true,
+                onSelecionar = {},
+                onIr = onIrAoLugar,
+                onFechar = { onLugarDeselecionar() },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(seguros.only(WindowInsetsSides.Bottom))
+                    .padding(start = 12.dp, end = 12.dp, bottom = 96.dp)
+                    .widthIn(max = 440.dp),
+            )
         }
 
         // ----- Topo (retrato): busca, depois atalhos em linha rolável, depois faixas de estado e a coluna de botões à direita -----

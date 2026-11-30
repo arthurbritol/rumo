@@ -222,6 +222,8 @@ fun HunterMap(
     onProposalClick: (String) -> Unit = {},
     /** Toque no pino de um lugar sugerido: recebe o id (o mesmo da lista). */
     onLugarClick: (String) -> Unit = {},
+    /** Toque em espaço vazio do mapa com um lugar escolhido. */
+    onLugarDeselecionar: () -> Unit = {},
     onBoundingBoxChanged: (GeoBox) -> Unit = {},
     onUserGesture: () -> Unit = {},
 ) {
@@ -246,6 +248,8 @@ fun HunterMap(
     val latestNearbyClick by rememberUpdatedState(onNearbyClick)
     val latestProposalClick by rememberUpdatedState(onProposalClick)
     val latestLugarClick by rememberUpdatedState(onLugarClick)
+    val latestLugarSelecionado by rememberUpdatedState(lugarSelecionadoId)
+    val latestLugarDeselect by rememberUpdatedState(onLugarDeselecionar)
     val latestBoxChanged by rememberUpdatedState(onBoundingBoxChanged)
     val smoother = remember { MotionSmoother() }
     // Verdadeiro enquanto o laço por quadro roda: o onCameraIdle (que dispararia 60x/s) é ignorado.
@@ -301,13 +305,7 @@ fun HunterMap(
                         return@addOnMapClickListener true
                     }
                 }
-                val lugarPins = m.queryRenderedFeatures(screenPoint, LAYER_LUGARES)
-                if (lugarPins.isNotEmpty()) {
-                    lugarPins.first().getStringProperty("id")?.let { id ->
-                        latestLugarClick(id)
-                        return@addOnMapClickListener true
-                    }
-                }
+                // O posto é desenhado acima dos pinos de lugar: com sobreposição, o toque vai para o de cima.
                 val features = m.queryRenderedFeatures(screenPoint, "fuel-symbol")
                 if (features.isNotEmpty()) {
                     val stationId = features.first().getStringProperty("id")
@@ -317,6 +315,15 @@ fun HunterMap(
                         return@addOnMapClickListener true
                     }
                 }
+                val lugarPins = m.queryRenderedFeatures(screenPoint, LAYER_LUGARES)
+                if (lugarPins.isNotEmpty()) {
+                    lugarPins.first().getStringProperty("id")?.let { id ->
+                        latestLugarClick(id)
+                        return@addOnMapClickListener true
+                    }
+                }
+                // Toque em espaço vazio com um lugar escolhido: desmarca (sem consumir o toque).
+                if (latestLugarSelecionado != null) latestLugarDeselect()
                 false
             }
             m.addOnCameraIdleListener {

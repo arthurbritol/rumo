@@ -18,6 +18,9 @@ fun lugarIconId(t: TipoLugar): String = when (t) {
     TipoLugar.PASSEIO -> "lugar-passeio"
 }
 
+/** Os pinos e o cartão só valem no Mapa ou em Amigos (onde o rolê abre) e fora da navegação; nas outras abas ficariam parados. */
+fun lugaresVisiveis(tab: Tab, navegando: Boolean): Boolean = !navegando && (tab == Tab.Map || tab == Tab.Friends)
+
 /** Um ponto por lugar, só com `icon` e `id`: sem texto no mapa (não depende de fonte) e sem dado de pessoa. */
 fun lugaresFeatures(itens: List<LugarComDistancia>): FeatureCollection =
     FeatureCollection.fromFeatures(itens.map { i ->
