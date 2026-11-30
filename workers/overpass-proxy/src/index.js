@@ -1,25 +1,27 @@
 // Servidor intermediário do Overpass do Rumo (Cloudflare Worker).
 //
 // O app pede  GET /v1/{perigos|lugares}/{ix}/{iy}  (quadrado de 0,1°) e este servidor pergunta ao Overpass com uma
-// consulta FIXA (idêntica à do app), tentando os espelhos em ordem. Cada resposta boa fica no cache da Cloudflare
-// (fresca: 24 h perigos / 7 dias lugares) e também numa cópia antiga de 30 dias, entregue se todos os espelhos falharem.
-// Ordem: fresca -> espelhos -> antiga -> 502 sem cache. Não há consulta livre: só tipo e índices do quadrado entram.
+// consulta FIXA (idêntica à do app), tentando os espelhos em ordem. Cada resposta boa fica guardada no armazém do
+// quadrado (Durable Object): fresca por 24 h (perigos) / 7 dias (lugares) e, depois, usada como cópia antiga até 30 dias
+// se todos os espelhos falharem. Ordem: fresca -> espelhos -> antiga -> 502 sem cache.
+// Não há consulta livre: só tipo e índices do quadrado entram.
 
 import { ESPELHOS, consulta, tileNoBrasil } from './consultas.js';
+import { armazemDoBinding } from './armazem.js';
+
+export { ArmazemTile } from './armazem.js';
 
 const ROTA = /^\/v1\/(perigos|lugares)\/(\d{1,5})\/(\d{1,5})$/;
-const TTL_FRESCA = { perigos: 24 * 3600, lugares: 7 * 24 * 3600 };
-const TTL_ANTIGA = 30 * 24 * 3600;
-const TEMPO_ESPELHO_MS = 8_000;
-const TEMPO_TOTAL_MS = 22_000;
+const TTL_FRESCA_S = { perigos: 24 * 3600, lugares: 7 * 24 * 3600 };
+const TTL_ANTIGA_MS = 30 * 24 * 3600 * 1000;
 const PAUSA_ESPELHO_MS = 10 * 60_000;
 
 function texto(status, corpo, extra = {}) {
   return new Response(corpo, { status, headers: { 'content-type': 'text/plain; charset=utf-8', ...extra } });
 }
 
-function json(corpo, origem, cacheControl) {
-  return new Response(corpo, {
+function json(corpo, origem, cacheControl, metodo) {
+  return new Response(metodo === 'HEAD' ? null : corpo, {
     status: 200,
     headers: {
       'content-type': 'application/json',
@@ -40,7 +42,11 @@ function respostaValida(corpo) {
   }
 }
 
-export function criarWorker({ fetchFn, cache, agora }) {
+/**
+ * `armazem`: { ler(chave) -> {guardadoEm, corpo}|null, gravar(chave, {guardadoEm, corpo}) } ou função (env) -> armazem.
+ * `tempoEspelhoMs` / `tempoTotalMs`: tempos por espelho e total (padrão 8 s e 22 s).
+ */
+export function criarWorker({ fetchFn, armazem, agora, tempoEspelhoMs = 8_000, tempoTotalMs = 22_000 }) {
   // Espelho -> instante até o qual fica de lado (memória do isolado; some quando ele é reciclado).
   const pausados = new Map();
 
@@ -48,8 +54,14 @@ export function criarWorker({ fetchFn, cache, agora }) {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), tempoMs);
     try {
-      const res = await fetchFn(`${espelho}?data=${encodeURIComponent(query)}`, { signal: ctl.signal });
-      if (!res.ok) return null; // 429/502/504 e afins
+      const res = await fetchFn(`${espelho}?data=${encodeURIComponent(query)}`, {
+        signal: ctl.signal,
+        headers: { 'user-agent': 'rumo-overpass-proxy' },
+      });
+      if (!res.ok) {
+        try { await res.body?.cancel(); } catch { /* ignora */ }
+        return null; // 429/502/504 e afins
+      }
       const corpo = await res.text();
       return respostaValida(corpo) ? corpo : null;
     } catch {
@@ -64,9 +76,9 @@ export function criarWorker({ fetchFn, cache, agora }) {
     let candidatos = ESPELHOS.filter((e) => (pausados.get(e) ?? 0) <= inicio);
     if (candidatos.length === 0) candidatos = ESPELHOS; // todos de lado: tenta mesmo assim
     for (const espelho of candidatos) {
-      const restante = TEMPO_TOTAL_MS - (agora() - inicio);
+      const restante = tempoTotalMs - (agora() - inicio);
       if (restante <= 0) break;
-      const corpo = await perguntar(espelho, query, Math.min(TEMPO_ESPELHO_MS, restante));
+      const corpo = await perguntar(espelho, query, Math.min(tempoEspelhoMs, restante));
       if (corpo !== null) {
         pausados.delete(espelho);
         return corpo;
@@ -77,8 +89,9 @@ export function criarWorker({ fetchFn, cache, agora }) {
   }
 
   return {
-    async fetch(request) {
+    async fetch(request, env) {
       if (request.method !== 'GET' && request.method !== 'HEAD') return texto(405, 'method not allowed');
+      const metodo = request.method;
       const url = new URL(request.url);
       const m = ROTA.exec(url.pathname);
       if (!m) return texto(404, 'not found');
@@ -87,26 +100,37 @@ export function criarWorker({ fetchFn, cache, agora }) {
       const iy = Number(m[3]);
       if (!tileNoBrasil(ix, iy)) return texto(404, 'tile outside coverage');
 
-      const c = cache();
-      const chaveFresca = `https://cache.rumo/v1/${tipo}/${ix}/${iy}`;
-      const chaveAntiga = `${chaveFresca}/antigo`;
-      const ttl = TTL_FRESCA[tipo];
+      const arm = typeof armazem === 'function' ? armazem(env) : armazem;
+      const chave = `${tipo}/${ix}/${iy}`;
+      const ttlMs = TTL_FRESCA_S[tipo] * 1000;
 
-      const guardada = await c.match(chaveFresca);
-      if (guardada) return json(await guardada.text(), 'cache', `public, max-age=${ttl}`);
+      // Leitura: falha do armazém = sem cópia.
+      let copia = null;
+      try {
+        const v = await arm.ler(chave);
+        if (v && typeof v.guardadoEm === 'number' && typeof v.corpo === 'string' && agora() - v.guardadoEm < TTL_ANTIGA_MS) copia = v;
+      } catch { /* conta como ausente */ }
+
+      if (copia) {
+        const idade = agora() - copia.guardadoEm;
+        if (idade < ttlMs) {
+          const restanteS = Math.max(0, Math.floor((ttlMs - idade) / 1000));
+          return json(copia.corpo, 'cache', `public, max-age=${restanteS}`, metodo);
+        }
+      }
 
       const corpo = await buscar(consulta(tipo, ix, iy));
       if (corpo !== null) {
-        await c.put(chaveFresca, json(corpo, 'fresco', `public, max-age=${ttl}`));
-        await c.put(chaveAntiga, json(corpo, 'fresco', `public, max-age=${TTL_ANTIGA}`));
-        return json(corpo, 'fresco', `public, max-age=${ttl}`);
+        try {
+          await arm.gravar(chave, { guardadoEm: agora(), corpo });
+        } catch { /* falha ao gravar não derruba a resposta */ }
+        return json(corpo, 'fresco', `public, max-age=${TTL_FRESCA_S[tipo]}`, metodo);
       }
 
-      const antiga = await c.match(chaveAntiga);
-      if (antiga) return json(await antiga.text(), 'antigo', 'no-store');
+      if (copia) return json(copia.corpo, 'antigo', 'no-store', metodo);
       return texto(502, 'upstream error', { 'cache-control': 'no-store' });
     },
   };
 }
 
-export default criarWorker({ fetchFn: (...a) => fetch(...a), cache: () => caches.default, agora: Date.now });
+export default criarWorker({ fetchFn: (...a) => fetch(...a), armazem: armazemDoBinding, agora: Date.now });

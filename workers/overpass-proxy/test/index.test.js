@@ -4,35 +4,39 @@ import { criarWorker } from '../src/index.js';
 import { ESPELHOS } from '../src/consultas.js';
 
 const OK = JSON.stringify({ elements: [{ type: 'node', id: 1, lat: -21.25, lon: -54.95 }] });
-const FRESCA = 'https://cache.rumo/v1/perigos/1250/687';
-const ANTIGA = FRESCA + '/antigo';
+const CHAVE = 'perigos/1250/687';
+const DIA = 24 * 3600 * 1000;
 
-function cacheFalso() {
+function armazemFalso() {
   const m = new Map();
   return {
     m,
-    async match(u) {
-      const v = m.get(String(u));
-      return v ? new Response(v.body, { headers: v.headers }) : undefined;
+    leituras: 0,
+    gravacoes: 0,
+    async ler(k) {
+      this.leituras++;
+      return m.get(k) ?? null;
     },
-    async put(u, r) {
-      m.set(String(u), { body: await r.text(), headers: Object.fromEntries(r.headers) });
+    async gravar(k, v) {
+      this.gravacoes++;
+      m.set(k, v);
     },
   };
 }
 
-function montar(respostas, { t = { v: 1_000_000 } } = {}) {
+function montar(respostas, { t = { v: 1_000_000_000_000 }, armazem = armazemFalso(), opcoes = {} } = {}) {
   const chamadas = [];
-  const cache = cacheFalso();
-  const fetchFn = async (url) => {
-    chamadas.push(String(url));
+  const fetchFn = async (url, init) => {
+    chamadas.push({ url: String(url), init });
     const origem = ESPELHOS.findIndex((e) => String(url).startsWith(e));
     const x = respostas[origem];
+    if (typeof x === 'function') return x(init);
     if (x instanceof Error) throw x;
     return new Response(x.body, { status: x.status ?? 200 });
   };
-  const worker = criarWorker({ fetchFn, cache: () => cache, agora: () => t.v });
-  return { worker, chamadas, cache, t };
+  const worker = criarWorker({ fetchFn, armazem, agora: () => t.v, ...opcoes });
+  const urls = chamadas;
+  return { worker, chamadas: urls, armazem, t };
 }
 
 const req = (p, init) => new Request(`https://rumo-overpass.example.workers.dev${p}`, init);
@@ -47,18 +51,17 @@ test('caminho, método e tipo inválidos: 404/405 sem chamar o Overpass', async 
   assert.equal(chamadas.length, 0);
 });
 
-test('índices não inteiros, negativos, gigantes ou fora do Brasil: sem chamar o Overpass', async () => {
+test('índices não inteiros, negativos, gigantes ou fora do Brasil: 404 sem chamar o Overpass', async () => {
   const { worker, chamadas } = montar([{ body: OK }]);
   for (const p of ['/v1/perigos/12.5/687', '/v1/perigos/-1/687', '/v1/perigos/1e3/687', '/v1/perigos/99999999999/687',
     '/v1/perigos/1823/1388', '/v1/lugares/0/0', '/v1/perigos/%31250/687']) {
-    const s = (await worker.fetch(req(p))).status;
-    assert.ok(s === 400 || s === 404, `${p} -> ${s}`);
+    assert.equal((await worker.fetch(req(p))).status, 404, p);
   }
   assert.equal(chamadas.length, 0);
 });
 
-test('sucesso do primeiro espelho: 200 fresco, corpo inalterado, grava fresca e antiga', async () => {
-  const { worker, chamadas, cache } = montar([{ body: OK }]);
+test('sucesso do primeiro espelho: 200 fresco, corpo inalterado, grava uma cópia', async () => {
+  const { worker, chamadas, armazem, t } = montar([{ body: OK }]);
   const res = await worker.fetch(req('/v1/perigos/1250/687'));
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('x-rumo-origem'), 'fresco');
@@ -67,63 +70,97 @@ test('sucesso do primeiro espelho: 200 fresco, corpo inalterado, grava fresca e 
   assert.equal(res.headers.get('cache-control'), 'public, max-age=86400');
   assert.equal(await res.text(), OK);
   assert.equal(chamadas.length, 1);
-  assert.ok(chamadas[0].startsWith(ESPELHOS[0]));
-  assert.ok(chamadas[0].includes(encodeURIComponent('[out:json][timeout:25];')));
-  assert.equal(cache.m.get(FRESCA).headers['cache-control'], 'public, max-age=86400');
-  assert.equal(cache.m.get(ANTIGA).headers['cache-control'], 'public, max-age=2592000');
-  assert.equal(cache.m.get(FRESCA).body, OK);
+  assert.ok(chamadas[0].url.startsWith(ESPELHOS[0]));
+  assert.ok(chamadas[0].url.includes(encodeURIComponent('[out:json][timeout:25];')));
+  assert.equal(chamadas[0].init.headers['user-agent'], 'rumo-overpass-proxy');
+  assert.equal(armazem.gravacoes, 1);
+  assert.deepEqual(armazem.m.get(CHAVE), { guardadoEm: t.v, corpo: OK });
 });
 
-test('lugares: fresca guardada por 7 dias', async () => {
-  const { worker, cache } = montar([{ body: OK }]);
+test('lugares: fresca por 7 dias', async () => {
+  const { worker, armazem } = montar([{ body: OK }]);
   const res = await worker.fetch(req('/v1/lugares/1250/687'));
   assert.equal(res.headers.get('cache-control'), 'public, max-age=604800');
-  assert.ok(cache.m.has('https://cache.rumo/v1/lugares/1250/687'));
+  assert.ok(armazem.m.has('lugares/1250/687'));
 });
 
-test('segunda chamada igual sai do cache, sem chamar o Overpass', async () => {
-  const { worker, chamadas } = montar([{ body: OK }]);
+test('segunda chamada sai do armazém, sem chamar o Overpass, com max-age restante', async () => {
+  const { worker, chamadas, t } = montar([{ body: OK }]);
   await worker.fetch(req('/v1/perigos/1250/687'));
+  t.v += 6 * 3600 * 1000; // 6 h depois
   const res = await worker.fetch(req('/v1/perigos/1250/687'));
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('x-rumo-origem'), 'cache');
+  assert.equal(res.headers.get('cache-control'), `public, max-age=${18 * 3600}`);
   assert.equal(await res.text(), OK);
   assert.equal(chamadas.length, 1);
 });
 
-test('primeiro espelho 502 e segundo ok: 200 do segundo', async () => {
-  const { worker, chamadas } = montar([{ status: 502, body: 'bad' }, { body: OK }]);
+test('índice com zeros à esquerda usa a mesma chave', async () => {
+  const { worker, chamadas, armazem } = montar([{ body: OK }]);
+  await worker.fetch(req('/v1/perigos/01250/687'));
+  assert.deepEqual([...armazem.m.keys()], [CHAVE]);
+  const res = await worker.fetch(req('/v1/perigos/1250/0687'));
+  assert.equal(res.headers.get('x-rumo-origem'), 'cache');
+  assert.equal(chamadas.length, 1);
+});
+
+test('cópia vencida (fresca passou) consulta de novo e regrava; só uma entrada por quadrado', async () => {
+  const { worker, chamadas, armazem, t } = montar([{ body: OK }]);
+  await worker.fetch(req('/v1/perigos/1250/687'));
+  t.v += 2 * DIA;
+  const res = await worker.fetch(req('/v1/perigos/1250/687'));
+  assert.equal(res.headers.get('x-rumo-origem'), 'fresco');
+  assert.equal(chamadas.length, 2);
+  assert.equal(armazem.m.size, 1);
+  assert.equal(armazem.m.get(CHAVE).guardadoEm, t.v);
+});
+
+test('primeiro espelho 502 e segundo ok: 200 do segundo; corpo do erro é cancelado', async () => {
+  let cancelado = false;
+  const falho = () => {
+    const corpo = new ReadableStream({ cancel() { cancelado = true; } });
+    return new Response(corpo, { status: 502 });
+  };
+  const { worker, chamadas } = montar([falho, { body: OK }]);
   const res = await worker.fetch(req('/v1/perigos/1250/687'));
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('x-rumo-origem'), 'fresco');
   assert.equal(chamadas.length, 2);
-  assert.ok(chamadas[1].startsWith(ESPELHOS[1]));
+  assert.ok(chamadas[1].url.startsWith(ESPELHOS[1]));
+  assert.equal(cancelado, true);
 });
 
 test('remark no corpo conta como falha e não é gravado', async () => {
   const remark = JSON.stringify({ elements: [], remark: 'runtime error: Query timed out' });
-  const { worker, chamadas, cache } = montar([{ body: remark }, { body: OK }]);
+  const { worker, chamadas, armazem } = montar([{ body: remark }, { body: OK }]);
   const res = await worker.fetch(req('/v1/perigos/1250/687'));
   assert.equal(res.status, 200);
   assert.equal(await res.text(), OK);
   assert.equal(chamadas.length, 2);
-  assert.equal(cache.m.get(FRESCA).body, OK);
+  assert.equal(armazem.m.get(CHAVE).corpo, OK);
 });
 
 test('JSON quebrado ou sem elements nunca é entregue nem gravado', async () => {
-  const { worker, cache } = montar([{ body: '<html>' }, { body: '{"version":0.6}' }, { body: '{"elements":"x"}' }]);
+  const { worker, armazem } = montar([{ body: '<html>' }, { body: '{"version":0.6}' }, { body: '{"elements":"x"}' }]);
   const res = await worker.fetch(req('/v1/perigos/1250/687'));
   assert.equal(res.status, 502);
-  assert.equal(cache.m.size, 0);
+  assert.equal(armazem.m.size, 0);
 });
 
-test('todos falham com antiga guardada: 200 antigo', async () => {
-  const { worker, cache } = montar([{ status: 502, body: '' }, new Error('timeout'), { status: 429, body: '' }]);
-  cache.m.set(ANTIGA, { body: OK, headers: { 'content-type': 'application/json' } });
+test('todos falham com cópia antiga (vencida, < 30 dias): 200 antigo', async () => {
+  const { worker, armazem, t } = montar([{ status: 502, body: '' }, new Error('timeout'), { status: 429, body: '' }]);
+  armazem.m.set(CHAVE, { guardadoEm: t.v - 10 * DIA, corpo: OK });
   const res = await worker.fetch(req('/v1/perigos/1250/687'));
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('x-rumo-origem'), 'antigo');
   assert.equal(await res.text(), OK);
+});
+
+test('cópia com mais de 30 dias é descartada: 502 se todos falham', async () => {
+  const { worker, armazem, t } = montar([{ status: 502, body: '' }, { status: 502, body: '' }, { status: 502, body: '' }]);
+  armazem.m.set(CHAVE, { guardadoEm: t.v - 31 * DIA, corpo: OK });
+  assert.equal((await worker.fetch(req('/v1/perigos/1250/687'))).status, 502);
 });
 
 test('todos falham sem cópia: 502 no-store', async () => {
@@ -133,25 +170,63 @@ test('todos falham sem cópia: 502 no-store', async () => {
   assert.equal(res.headers.get('cache-control'), 'no-store');
 });
 
+test('armazém que falha ao ler vale como ausente; ao gravar, a resposta continua 200', async () => {
+  const armazem = {
+    async ler() { throw new Error('do fora'); },
+    async gravar() { throw new Error('do fora'); },
+  };
+  const { worker } = montar([{ body: OK }], { armazem });
+  const res = await worker.fetch(req('/v1/perigos/1250/687'));
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('x-rumo-origem'), 'fresco');
+  assert.equal(await res.text(), OK);
+});
+
+test('armazém quebrado e todos os espelhos fora: 502 (não 500)', async () => {
+  const armazem = { async ler() { throw new Error('x'); }, async gravar() { throw new Error('x'); } };
+  const { worker } = montar([{ status: 502, body: '' }, { status: 502, body: '' }, { status: 502, body: '' }], { armazem });
+  assert.equal((await worker.fetch(req('/v1/perigos/1250/687'))).status, 502);
+});
+
 test('espelho que falhou fica de lado na chamada seguinte e volta após 10 min', async () => {
-  const t = { v: 1_000_000 };
+  const t = { v: 1_000_000_000_000 };
   const { worker, chamadas } = montar([{ status: 502, body: '' }, { body: OK }], { t });
   await worker.fetch(req('/v1/perigos/1250/687'));
   assert.equal(chamadas.length, 2); // 0 falhou, 1 ok
   chamadas.length = 0;
   t.v += 60_000;
-  await worker.fetch(req('/v1/perigos/1251/687')); // outro quadrado, sem cache
+  await worker.fetch(req('/v1/perigos/1251/687')); // outro quadrado, sem cópia
   assert.equal(chamadas.length, 1);
-  assert.ok(chamadas[0].startsWith(ESPELHOS[1]));
+  assert.ok(chamadas[0].url.startsWith(ESPELHOS[1]));
   chamadas.length = 0;
   t.v += 10 * 60_000;
   await worker.fetch(req('/v1/perigos/1252/687'));
-  assert.ok(chamadas[0].startsWith(ESPELHOS[0]));
+  assert.ok(chamadas[0].url.startsWith(ESPELHOS[0]));
 });
 
-test('HEAD funciona', async () => {
+test('HEAD funciona e não devolve corpo', async () => {
   const { worker } = montar([{ body: OK }]);
   const res = await worker.fetch(req('/v1/perigos/1250/687', { method: 'HEAD' }));
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('x-rumo-origem'), 'fresco');
+  assert.equal(await res.text(), '');
+});
+
+test('espelho lento é cortado pelo AbortController e o seguinte é tentado', async () => {
+  const lento = (init) => new Promise((_, rejeita) => {
+    init.signal.addEventListener('abort', () => rejeita(new Error('abortado')));
+  });
+  const { worker, chamadas } = montar([lento, { body: OK }], { opcoes: { tempoEspelhoMs: 20 } });
+  const res = await worker.fetch(req('/v1/perigos/1250/687'));
+  assert.equal(res.status, 200);
+  assert.equal(chamadas.length, 2);
+});
+
+test('teto total: o laço para quando o tempo acaba', async () => {
+  const t = { v: 1_000_000_000_000 };
+  const gasta = () => { t.v += 10_000; return new Response('', { status: 502 }); };
+  const { worker, chamadas } = montar([gasta, gasta, gasta], { t, opcoes: { tempoTotalMs: 15_000 } });
+  const res = await worker.fetch(req('/v1/perigos/1250/687'));
+  assert.equal(res.status, 502);
+  assert.equal(chamadas.length, 2); // o terceiro não é tentado
 });

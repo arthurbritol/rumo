@@ -4,3 +4,13 @@ compatibility_date = "2026-01-01"
 workers_dev = true
 
 # Sem segredos: o servidor só repassa consultas fixas (perigos e lugares) ao Overpass.
+
+# Durable Object: um ArmazemTile por quadrado de 0,1° guarda a última resposta boa (fresca e cópia antiga).
+# (A Cache API não guarda nada em *.workers.dev.)
+[[durable_objects.bindings]]
+name = "ARMAZEM"
+class_name = "ArmazemTile"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ArmazemTile"]
