@@ -1,0 +1,190 @@
+package app.hunter.app.social
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import app.hunter.nav.lugares.Lugar
+import app.hunter.nav.lugares.LugarComDistancia
+import app.hunter.nav.lugares.LugarRepositorio
+import app.hunter.nav.lugares.ResultadoLugares
+import app.hunter.nav.lugares.TipoLugar
+import app.hunter.nav.lugares.centroDoGrupo
+import app.hunter.nav.lugares.distanciaKm
+import app.hunter.nav.lugares.faixasAceitas
+import app.hunter.nav.lugares.filtrarOrdenar
+import app.hunter.nav.lugares.menorOrcamento
+import app.hunter.social.LiveLocation
+import app.hunter.social.Member
+import app.hunter.social.MemberState
+import app.hunter.social.NoReach
+import app.hunter.social.RolePlan
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/** Situação da seção "Sugestões para o rolê". */
+enum class EstadoLugares { SEM_ALCANCE, SEM_ORCAMENTO, SEM_POSICAO, CARREGANDO, OK, VAZIO, ERRO, OFFLINE }
+
+/**
+ * Estado das sugestões. [selecionadoId]: cartão escolhido (lista e toque no mapa compartilham); some quando o lugar sai de [itens].
+ * [menorOrcamento]: o valor usado para as faixas aceitas ("Para o menor orçamento do grupo: R$ X").
+ */
+data class LugaresUi(
+    val estado: EstadoLugares,
+    val itens: List<LugarComDistancia>,
+    val raioKm: Double,
+    val podeAmpliar: Boolean,
+    val tipo: TipoLugar?,
+    val menorOrcamento: Double?,
+    val selecionadoId: String? = null,
+)
+
+/** Posições ao vivo dos participantes que aceitaram (só quem compartilha, coordenada válida e não expirada); o resto é ignorado. */
+fun posicoesDosParticipantes(members: List<Member>, aoVivo: Map<String, LiveLocation>, agora: Long): List<Pair<Double, Double>> =
+    members.asSequence()
+        .filter { it.state == MemberState.ACCEPTED }
+        .mapNotNull { aoVivo[it.uid] }
+        .filter { it.isValid() && !it.isExpired(agora) }
+        .map { it.latitude to it.longitude }
+        .toList()
+
+/**
+ * Sugestões de lugares do rolê aberto: centro (média das posições, com reserva na própria), raio em passos
+ * 25 → 50 → 100 km → alcance do rolê, menor orçamento → faixas aceitas.
+ *
+ * Refaz a busca só quando o centro andou mais de [MOVIMENTO_MIN_KM] do último buscado, ou o menor orçamento ou o alcance mudou;
+ * filtrar por tipo e selecionar não vão ao repositório. Uma busca nova cancela a anterior.
+ *
+ * [aoVivo]: posições ao vivo por uid (no app, `SocialViewModel.activeFriendsOnRoad.value`). [semRede]: sem conexão, só cache.
+ * [scope] existe para os testes (padrão: `viewModelScope`).
+ */
+class LugaresDoRoleViewModel(
+    private val repo: LugarRepositorio,
+    scope: CoroutineScope? = null,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val aoVivo: () -> Map<String, LiveLocation> = { emptyMap() },
+    private val semRede: () -> Boolean = { false },
+) : ViewModel() {
+    private val scope: CoroutineScope = scope ?: viewModelScope
+
+    private val _ui = MutableStateFlow(LugaresUi(EstadoLugares.SEM_ALCANCE, emptyList(), 0.0, false, null, null))
+    val ui: StateFlow<LugaresUi> = _ui.asStateFlow()
+
+    private var job: Job? = null
+    private var alcance: Double? = null
+    private var menor: Double? = null
+    /** Centro da última busca. */
+    private var centro: Pair<Double, Double>? = null
+    private var raio = 0.0
+    private var tipo: TipoLugar? = null
+    private var selecionado: String? = null
+    private var lugares: List<Lugar> = emptyList()
+    /** Situação da busca: CARREGANDO, OK, ERRO, OFFLINE ou um dos "sem ..." (VAZIO sai do OK sem itens). */
+    private var situacao = EstadoLugares.SEM_ALCANCE
+
+    /** Como o outro, com as posições dos participantes vindas de [aoVivo]. */
+    fun atualizar(members: List<Member>, plan: RolePlan, propria: Pair<Double, Double>?) =
+        atualizar(members, plan, posicoesDosParticipantes(members, aoVivo(), clock()), propria)
+
+    fun atualizar(members: List<Member>, plan: RolePlan, posicoes: List<Pair<Double, Double>>, propria: Pair<Double, Double>?) {
+        val reach = plan.suggestedReachKm?.takeIf { it.isFinite() && it > 0.0 }
+        val m = menorOrcamento(members.filter { it.state == MemberState.ACCEPTED }.map { it.budget })
+        if (reach == null) {
+            parar(if (plan.noReach == NoReach.NO_BUDGETS) EstadoLugares.SEM_ORCAMENTO else EstadoLugares.SEM_ALCANCE, m)
+            return
+        }
+        if (m == null) {
+            parar(EstadoLugares.SEM_ORCAMENTO, null)
+            return
+        }
+        val c = centroDoGrupo(posicoes, propria)
+        if (c == null) {
+            parar(EstadoLugares.SEM_POSICAO, m)
+            return
+        }
+        val anterior = centro
+        val mudouAlcance = reach != alcance
+        val refazer = anterior == null || mudouAlcance || m != menor ||
+            distanciaKm(anterior.first, anterior.second, c.first, c.second) > MOVIMENTO_MIN_KM
+        if (!refazer) return
+        raio = if (mudouAlcance) proximoPasso(0.0, reach) else raio.coerceAtMost(reach)
+        alcance = reach
+        menor = m
+        centro = c
+        buscar()
+    }
+
+    /** "Ver mais longe": próximo passo do raio, até o alcance do rolê. */
+    fun ampliar() {
+        val r = alcance ?: return
+        if (centro == null || raio >= r) return
+        raio = proximoPasso(raio, r)
+        buscar()
+    }
+
+    fun filtrar(tipo: TipoLugar?) {
+        this.tipo = tipo
+        publicar()
+    }
+
+    fun selecionar(id: String?) {
+        selecionado = id
+        publicar()
+    }
+
+    private fun buscar() {
+        val c = centro ?: return
+        val r = raio
+        job?.cancel()
+        situacao = EstadoLugares.CARREGANDO
+        publicar()
+        job = scope.launch {
+            when (val res = repo.carregar(c.first, c.second, r, offline = semRede())) {
+                is ResultadoLugares.Ok -> {
+                    lugares = res.lugares
+                    situacao = if (res.incompleto) EstadoLugares.OFFLINE else EstadoLugares.OK
+                }
+                ResultadoLugares.Erro -> {
+                    lugares = emptyList()
+                    situacao = EstadoLugares.ERRO
+                }
+            }
+            publicar()
+        }
+    }
+
+    private fun parar(estado: EstadoLugares, m: Double?) {
+        job?.cancel()
+        job = null
+        alcance = null
+        centro = null
+        raio = 0.0
+        lugares = emptyList()
+        menor = m
+        situacao = estado
+        publicar()
+    }
+
+    private fun publicar() {
+        val c = centro
+        val m = menor
+        val itens = if (c != null && m != null) filtrarOrdenar(lugares, c.first, c.second, raio, faixasAceitas(m), tipo) else emptyList()
+        val estado = if (situacao == EstadoLugares.OK && itens.isEmpty()) EstadoLugares.VAZIO else situacao
+        selecionado = selecionado?.takeIf { id -> itens.any { it.lugar.id == id } }
+        val r = alcance
+        _ui.value = LugaresUi(estado, itens, raio, r != null && raio < r, tipo, m, selecionado)
+    }
+
+    companion object {
+        /** Quanto o centro precisa andar (km) para refazer a busca. */
+        const val MOVIMENTO_MIN_KM = 2.0
+        /** Passos de "ver mais longe" (km); o último passo é sempre o alcance do rolê. */
+        val PASSOS_KM = listOf(25.0, 50.0, 100.0)
+
+        /** Próximo raio depois de [atual]: o primeiro passo maior, ou o [alcance] quando nenhum passo cabe abaixo dele. */
+        fun proximoPasso(atual: Double, alcance: Double): Double =
+            PASSOS_KM.firstOrNull { it > atual && it < alcance } ?: alcance
+    }
+}

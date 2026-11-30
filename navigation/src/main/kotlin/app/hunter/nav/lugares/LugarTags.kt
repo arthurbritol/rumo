@@ -53,7 +53,8 @@ fun faixasAceitas(menorOrcamento: Double): Set<FaixaPreco> = when {
 
 fun menorOrcamento(orcamentos: List<Double?>): Double? = orcamentos.filterNotNull().filter { it > 0.0 }.minOrNull()
 
-private fun haversineKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+/** Distância em linha reta (km) entre dois pontos. */
+fun distanciaKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
     val r = 6371.0088
     val dLat = Math.toRadians(lat2 - lat1)
     val dLon = Math.toRadians(lon2 - lon1)
@@ -72,7 +73,7 @@ fun filtrarOrdenar(
     limite: Int = 40,
 ): List<LugarComDistancia> = lugares.asSequence()
     .filter { it.faixa in aceitas && (tipo == null || it.tipo == tipo) }
-    .map { LugarComDistancia(it, haversineKm(centroLat, centroLon, it.lat, it.lon)) }
+    .map { LugarComDistancia(it, distanciaKm(centroLat, centroLon, it.lat, it.lon)) }
     .filter { it.distanciaKm <= raioKm }
     .sortedBy { it.distanciaKm }
     .take(limite)
