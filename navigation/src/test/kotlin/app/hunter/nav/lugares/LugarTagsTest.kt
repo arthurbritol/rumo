@@ -19,6 +19,14 @@ class LugarTagsTest {
     @Test fun `parque tematico e caro`() = assertEquals(TipoLugar.PASSEIO to FaixaPreco.CARO, c("tourism" to "theme_park"))
     @Test fun `memorial nao interessa`() = assertNull(c("historic" to "memorial"))
     @Test fun `castelo e passeio`() = assertEquals(TipoLugar.PASSEIO, c("historic" to "castle")?.first)
+    @Test fun `cachoeira e pico sao passeio barato`() {
+        assertEquals(TipoLugar.PASSEIO to FaixaPreco.BARATO, c("natural" to "waterfall"))
+        assertEquals(TipoLugar.PASSEIO to FaixaPreco.BARATO, c("natural" to "peak"))
+    }
+    @Test fun `natural sem nome nao interessa`() {
+        assertNull(classificar(mapOf("natural" to "waterfall")))
+        assertNull(classificar(mapOf("natural" to "peak", "name" to "  ")))
+    }
     @Test fun `sem nome nao interessa`() {
         assertNull(classificar(mapOf("amenity" to "restaurant")))
         assertNull(classificar(mapOf("amenity" to "bar")))

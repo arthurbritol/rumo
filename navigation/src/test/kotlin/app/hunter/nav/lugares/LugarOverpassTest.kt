@@ -22,6 +22,8 @@ class LugarOverpassTest {
         val q = OverpassLugarSource.consulta(TileId(1450, 819))
         assertTrue("(-8.1000,-35.0000,-8.0000,-34.9000)" in q, q)
         for (k in listOf("amenity", "tourism", "leisure", "natural", "historic")) assertTrue(k in q, k)
+        assertTrue("waterfall|peak" in q, q)
+        assertTrue("historic\"~\"^(castle|monument|ruins|fort|archaeological_site|church|building)\$" in q, q)
         assertTrue("out center" in q)
     }
 

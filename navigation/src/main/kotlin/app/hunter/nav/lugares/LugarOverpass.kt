@@ -66,8 +66,8 @@ class OverpassLugarSource(
                 "nwr[\"name\"][\"amenity\"~\"^(restaurant|cafe|fast_food|bar|pub)\$\"]($bbox);" +
                 "nwr[\"name\"][\"tourism\"~\"^(viewpoint|picnic_site|attraction|artwork|museum|gallery|zoo|aquarium|theme_park)\$\"]($bbox);" +
                 "nwr[\"name\"][\"leisure\"~\"^(park|garden|nature_reserve|beach_resort)\$\"]($bbox);" +
-                "nwr[\"name\"][\"natural\"~\"^(beach|peak|waterfall|cave_entrance)\$\"]($bbox);" +
-                "nwr[\"name\"][\"historic\"]($bbox);" +
+                "nwr[\"name\"][\"natural\"~\"^(waterfall|peak)\$\"]($bbox);" +
+                "nwr[\"name\"][\"historic\"~\"^(castle|monument|ruins|fort|archaeological_site|church|building)\$\"]($bbox);" +
                 ");out center tags;"
         }
 
@@ -83,6 +83,7 @@ class OverpassLugarSource(
                 val lat = (o["lat"] ?: center?.get("lat"))?.jsonPrimitive?.doubleOrNull ?: continue
                 val lon = (o["lon"] ?: center?.get("lon"))?.jsonPrimitive?.doubleOrNull ?: continue
                 val tags = (o["tags"] as? JsonObject)?.mapValues { it.value.jsonPrimitive.contentOrNull.orEmpty() } ?: continue
+                if (tags["name"].isNullOrBlank()) continue
                 val (tipo, faixa) = classificar(tags) ?: continue
                 val tipoOsm = o["type"]?.jsonPrimitive?.contentOrNull ?: continue
                 val idOsm = o["id"]?.jsonPrimitive?.contentOrNull ?: continue

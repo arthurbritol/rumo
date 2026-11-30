@@ -23,6 +23,7 @@ fun classificar(tags: Map<String, String>): Pair<TipoLugar, FaixaPreco>? {
     val tourism = tags["tourism"]?.trim()
     val leisure = tags["leisure"]?.trim()
     val historic = tags["historic"]?.trim()
+    val natural = tags["natural"]?.trim()
     val semTaxa = tags["fee"]?.trim()?.lowercase() == "no"
     return when {
         amenity == "fast_food" -> TipoLugar.COMIDA to FaixaPreco.BARATO
@@ -36,6 +37,7 @@ fun classificar(tags: Map<String, String>): Pair<TipoLugar, FaixaPreco>? {
         tourism == "theme_park" -> TipoLugar.PASSEIO to FaixaPreco.CARO
         tourism in PASSEIO_BARATO -> TipoLugar.PASSEIO to FaixaPreco.BARATO
         tourism in PASSEIO_MEDIO -> TipoLugar.PASSEIO to if (semTaxa) FaixaPreco.BARATO else FaixaPreco.MEDIO
+        natural == "waterfall" || natural == "peak" -> TipoLugar.PASSEIO to FaixaPreco.BARATO
         leisure in LEISURE_BARATO -> TipoLugar.PASSEIO to FaixaPreco.BARATO
         historic in HISTORIC_OK -> TipoLugar.PASSEIO to if (semTaxa) FaixaPreco.BARATO else FaixaPreco.MEDIO
         else -> null
