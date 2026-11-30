@@ -59,6 +59,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.hunter.app.R
 import app.hunter.app.social.FriendRow
 import app.hunter.app.social.InviteRow
+import app.hunter.app.social.LugaresDoRoleViewModel
 import app.hunter.app.social.OFFLINE_BANNER
 import app.hunter.app.social.RoleRow
 import app.hunter.app.social.SocialUi
@@ -66,13 +67,16 @@ import app.hunter.app.social.SocialViewModel
 import app.hunter.app.social.bikeLabel
 import app.hunter.app.social.messageToShow
 import app.hunter.app.social.roleSubtitle
+import app.hunter.nav.lugares.Lugar
 import app.hunter.social.Member
 import app.hunter.social.MemberState
+import app.hunter.social.RolePlanner
 import app.hunter.social.SearchHit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val WEEK_RECALC_MS = 60_000L
+private const val LUGARES_RECALC_MS = 60_000L
 
 /**
  * Aba Amigos: hospeda a lista, a criação de rolê e o detalhe do rolê. [onSubScreen] avisa quando há uma subtela
@@ -88,6 +92,12 @@ fun FriendsRoute(
     onSubScreen: (Boolean) -> Unit,
     onFocusFriendOnMap: ((Double, Double) -> Unit)? = null,
     onOpenProfile: () -> Unit = {},
+    /** Sugestões de lugares do rolê aberto (nulo: sem a seção). */
+    lugaresVm: LugaresDoRoleViewModel? = null,
+    /** Posição do aparelho (reserva do centro do grupo). */
+    posicaoPropria: () -> Pair<Double, Double>? = { null },
+    /** "Ir até lá": traça a rota até o lugar (o chamador troca para o mapa). */
+    onIrAoLugar: (Lugar) -> Unit = {},
 ) {
     val ui by vm.state.collectAsStateWithLifecycle()
     val detail by vm.roleDetail.collectAsStateWithLifecycle()
@@ -134,6 +144,35 @@ fun FriendsRoute(
         id != null -> {
             BackHandler { openRoleId = null }
             val row = ui.roles.firstOrNull { it.id == id }
+            val lugares = lugaresVm?.let { lv ->
+                val membros by vm.roleMembers.collectAsStateWithLifecycle()
+                val aoVivo by vm.activeFriendsOnRoad.collectAsStateWithLifecycle()
+                var pulso by remember { mutableIntStateOf(0) }
+                // Sem posição de amigos, o centro é a posição do aparelho: reavalia de tempos em tempos (a busca só refaz se andou > 2 km).
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        delay(LUGARES_RECALC_MS)
+                        pulso++
+                    }
+                }
+                LaunchedEffect(membros, aoVivo, ui.offline, pulso) {
+                    val m = membros
+                    if (m == null) lv.parar() else lv.atualizar(m, RolePlanner.plan(m), posicaoPropria())
+                }
+                DisposableEffect(Unit) { onDispose { lv.parar() } }
+                val lui by lv.ui.collectAsStateWithLifecycle()
+                val corpo: @Composable () -> Unit = {
+                    LugaresSection(
+                        ui = lui,
+                        onFiltro = lv::filtrar,
+                        onAmpliar = lv::ampliar,
+                        onIr = onIrAoLugar,
+                        onSelecionar = { lv.selecionar(if (lui.selecionadoId == it.id) null else it.id) },
+                        onTentarNovamente = lv::tentarNovamente,
+                    )
+                }
+                corpo
+            }
             RoleDetailScreen(
                 row = row,
                 detail = detail,
@@ -146,6 +185,7 @@ fun FriendsRoute(
                 onClose = { vm.closeRole(id) { openRoleId = null } },
                 onRemove = { vm.removeParticipant(id, it) },
                 onRetry = vm::refresh,
+                lugares = lugares ?: {},
             )
         }
         else -> FriendsScreen(

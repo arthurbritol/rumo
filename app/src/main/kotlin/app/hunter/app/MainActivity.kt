@@ -66,11 +66,17 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.hunter.app.account.AccountViewModel
 import app.hunter.app.account.AuthState
 import app.hunter.app.account.accountViewModelFactory
+import app.hunter.app.social.LugaresDoRoleViewModel
 import app.hunter.app.social.SocialViewModel
+import app.hunter.app.ui.rotuloTipo
+import app.hunter.nav.Place
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import app.hunter.app.social.UNKNOWN_FRIEND_NAME
 import app.hunter.app.social.friendsBadge
 import app.hunter.app.social.pendingCount
@@ -351,6 +357,19 @@ private fun HunterRoot(
     var friendsSubOpen by remember { mutableStateOf(false) }
 
     val activeLocations by socialVm.activeFriendsOnRoad.collectAsStateWithLifecycle()
+    // Sugestões de lugares do rolê: um ViewModel para a Activity, sobre o ÚNICO repositório do app (HunterApp.lugarRepositorio).
+    val lugarRepo = (LocalContext.current.applicationContext as HunterApp).lugarRepositorio
+    val lugaresVm: LugaresDoRoleViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer {
+                LugaresDoRoleViewModel(
+                    repo = lugarRepo,
+                    aoVivo = { socialVm.activeFriendsOnRoad.value },
+                    semRede = { !vm.online.value },
+                )
+            }
+        },
+    )
     var ticker by remember { mutableStateOf(0L) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle, tab == Tab.Map) {
@@ -465,6 +484,13 @@ private fun HunterRoot(
                                             vm.focusOn(lat, lon)
                                         },
                                         onOpenProfile = onOpenProfile,
+                                        lugaresVm = lugaresVm,
+                                        posicaoPropria = { vm.live.value?.let { it.latitude to it.longitude } },
+                                        onIrAoLugar = { lugar ->
+                                            // Mesmo caminho do "ir até lá" dos postos: prévia de rota com o perfil do veículo ativo.
+                                            tabIndex = Tab.Map.ordinal
+                                            vm.previewTo(Place(name = lugar.nome, subtitle = rotuloTipo(lugar.tipo), lat = lugar.lat, lon = lugar.lon))
+                                        },
                                     )
                                     Tab.Pod -> PodScreen(vm)
                                     Tab.Map -> {}

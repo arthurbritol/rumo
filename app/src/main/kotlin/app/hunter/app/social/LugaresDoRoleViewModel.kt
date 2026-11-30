@@ -139,6 +139,9 @@ class LugaresDoRoleViewModel(
         buscar()
     }
 
+    /** Rolê fechado (ou ainda sem participantes): cancela a busca e volta ao estado inicial. */
+    fun parar() = parar(EstadoLugares.SEM_ALCANCE, null)
+
     fun filtrar(tipo: TipoLugar?) {
         this.tipo = tipo
         publicar()

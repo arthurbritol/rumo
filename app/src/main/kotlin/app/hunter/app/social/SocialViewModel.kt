@@ -132,6 +132,11 @@ class SocialViewModel(
 
     /** Rolê aberto na tela de detalhe (nulo: nenhum aberto, ou ainda carregando os participantes). */
     val roleDetail: StateFlow<RoleDetailUi?> = _detail.asStateFlow()
+
+    private val _roleMembers = MutableStateFlow<List<Member>?>(null)
+
+    /** Participantes do rolê aberto (nulo: nenhum aberto ou ainda carregando); alimenta as sugestões de lugares. */
+    val roleMembers: StateFlow<List<Member>?> = _roleMembers.asStateFlow()
     private var detailJob: Job? = null
     private var detailRoleId: String? = null
     private var rawMembers: List<Member>? = null
@@ -516,6 +521,7 @@ class SocialViewModel(
         val members = rawMembers
         val row = _state.value.roles.firstOrNull { it.id == id }
         _detail.value = if (members == null || row == null) null else roleDetailUi(row, members, me)
+        _roleMembers.value = if (row == null) null else members
     }
 
     /**
@@ -528,6 +534,7 @@ class SocialViewModel(
         detailRoleId = id
         rawMembers = null
         _detail.value = null
+        _roleMembers.value = null
         detailJob = scope.launch {
             val role = rawRoles.firstOrNull { it.id == id }
             if (role?.creatorUid == s.uid && role.expiresAtMs - clock() < RENEW_BELOW_MS) {
@@ -552,6 +559,7 @@ class SocialViewModel(
         detailRoleId = null
         rawMembers = null
         _detail.value = null
+        _roleMembers.value = null
         if (failing.remove(DETAIL_OBSERVER)) syncOffline()
     }
 

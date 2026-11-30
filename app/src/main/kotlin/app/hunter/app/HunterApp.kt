@@ -14,6 +14,10 @@ import app.hunter.app.veiculo.RoomVeiculoStore
 import app.hunter.app.veiculo.SharedPrefsVeiculoAtivo
 import app.hunter.app.veiculo.VeiculoRepository
 import app.hunter.maintenance.data.MaintenanceDao
+import app.hunter.nav.UrlConnectionHttp
+import app.hunter.nav.lugares.ArquivoLugarCache
+import app.hunter.nav.lugares.LugarRepositorio
+import app.hunter.nav.lugares.OverpassLugarSource
 import app.hunter.nav.perigos.PerigoStatus
 import app.hunter.trips.data.RoomTripStore
 import app.hunter.trips.data.TripDao
@@ -46,6 +50,19 @@ class HunterApp : Application(), TripsGraph {
             },
             seedVersionGet = { getSharedPreferences("anp_seed", MODE_PRIVATE).getInt("version", 0) },
             seedVersionSet = { getSharedPreferences("anp_seed", MODE_PRIVATE).edit().putInt("version", it).apply() },
+        )
+    }
+
+    /**
+     * Sugestões de lugares (OpenStreetMap/Overpass): UMA instância por processo, porque a trava de rede, o recuo e o intervalo
+     * mínimo entre consultas são dela. Cache em `files/lugares-v1`.
+     */
+    val lugarRepositorio: LugarRepositorio by lazy {
+        LugarRepositorio(
+            source = OverpassLugarSource(
+                UrlConnectionHttp(userAgent = PerigoStatus.userAgent(BuildConfig.VERSION_NAME), connectTimeoutMs = 6_000, readTimeoutMs = 25_000, attempts = 1),
+            ),
+            cache = ArquivoLugarCache(filesDir),
         )
     }
 

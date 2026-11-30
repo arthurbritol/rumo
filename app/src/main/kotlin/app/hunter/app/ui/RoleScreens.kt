@@ -227,6 +227,8 @@ fun RoleDetailScreen(
     onRemove: (String) -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Seção "Sugestões para o rolê" (fica depois do alcance sugerido); vazia por padrão. */
+    lugares: @Composable () -> Unit = {},
 ) {
     Column(
         modifier
@@ -386,6 +388,8 @@ fun RoleDetailScreen(
                 )
             }
         }
+
+        lugares()
 
         SectionTitle("Participantes (${detail.participants.size})")
         detail.participants.forEach { p ->
