@@ -130,6 +130,11 @@ fun MapScreen(
     social: app.hunter.app.social.SocialViewModel? = null,
     /** Altura (dp) que os cartões de baixo ocupam em retrato; a raiz a usa para subir os avisos acima deles. */
     onAlturaEmbaixo: (Int) -> Unit = {},
+    /** Sugestões de lugares do rolê aberto (vazia fora de um rolê): viram pinos no mapa. */
+    lugares: List<app.hunter.nav.lugares.LugarComDistancia> = emptyList(),
+    lugarSelecionadoId: String? = null,
+    /** Toque num pino: a raiz chama o mesmo `selecionar(id)` da lista, então o cartão selecionado é um só. */
+    onLugarClick: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     if (social != null) LaunchedEffect(nearbyVm, social) { nearbyVm.convidarAmigo = social::conviteDeEncontro }
@@ -608,6 +613,9 @@ fun MapScreen(
             nearbySearching = nearbyState !is NearbyUiState.Desligado,
             fuelStations = if (fuelLayerEnabled) visibleFuelStations else emptyList(),
             perigos = perigosNoMapa,
+            lugares = lugares,
+            lugarSelecionadoId = lugarSelecionadoId,
+            onLugarClick = onLugarClick,
             stateAverages = if (fuelLayerEnabled) stateAverages else emptyList(),
             cityAverages = if (fuelLayerEnabled) cityAverages else emptyList(),
             trafficTileUrl = trafficTileUrl,

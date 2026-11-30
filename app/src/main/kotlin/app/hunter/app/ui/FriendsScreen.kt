@@ -127,6 +127,12 @@ fun FriendsRoute(
         openRoleId?.let { vm.openRole(it) } ?: vm.closeRoleDetail()
     }
 
+    // As sugestões também são pinos no mapa (outra aba): trocar de aba desmonta esta tela, mas NÃO deve limpá-las; elas só
+    // param quando o rolê é fechado aqui (ou ao voltar a esta aba, já sem rolê aberto).
+    LaunchedEffect(openRoleId) {
+        if (openRoleId == null) lugaresVm?.parar()
+    }
+
     val id = openRoleId
     when {
         creating -> {
@@ -159,7 +165,6 @@ fun FriendsRoute(
                     val m = membros
                     if (m == null) lv.parar() else lv.atualizar(m, RolePlanner.plan(m), posicaoPropria())
                 }
-                DisposableEffect(Unit) { onDispose { lv.parar() } }
                 val lui by lv.ui.collectAsStateWithLifecycle()
                 val corpo: @Composable () -> Unit = {
                     LugaresSection(

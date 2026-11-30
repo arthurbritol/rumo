@@ -464,7 +464,14 @@ private fun HunterRoot(
             ) {
                 // O mapa fica SEMPRE montado por baixo: trocar de aba não recria o mapa nem recarrega os tiles
                 // (era a maior causa de lentidão). As outras abas aparecem por cima, opacas.
-                MapScreen(vm, friends = friendMarkers, social = socialVm, onAlturaEmbaixo = { embaixoDp = it })
+                // Os itens do rolê aberto (o mesmo ViewModel da lista) viram pinos; ao sair do rolê, parar() os esvazia e a camada some.
+                val lugaresUi by lugaresVm.ui.collectAsStateWithLifecycle()
+                MapScreen(
+                    vm, friends = friendMarkers, social = socialVm, onAlturaEmbaixo = { embaixoDp = it },
+                    lugares = lugaresUi.itens,
+                    lugarSelecionadoId = lugaresUi.selecionadoId,
+                    onLugarClick = lugaresVm::selecionar,
+                )
                 Crossfade(targetState = tab, animationSpec = tween(160), label = "tab") { t ->
                     if (t != Tab.Map) {
                         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {

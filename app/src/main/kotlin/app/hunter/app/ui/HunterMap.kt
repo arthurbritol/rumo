@@ -68,6 +68,7 @@ import org.maplibre.android.style.layers.PropertyFactory.iconAllowOverlap
 import org.maplibre.android.style.layers.PropertyFactory.iconIgnorePlacement
 import org.maplibre.android.style.layers.PropertyFactory.iconImage
 import org.maplibre.android.style.layers.PropertyFactory.iconRotate
+import org.maplibre.android.style.layers.PropertyFactory.iconSize
 import org.maplibre.android.style.layers.PropertyFactory.iconRotationAlignment
 import org.maplibre.android.style.layers.PropertyFactory.lineCap
 import org.maplibre.android.style.layers.PropertyFactory.lineColor
@@ -152,6 +153,8 @@ private const val SRC_PROPOSALS = "nearby-proposals-src"
 private const val SRC_FUEL_STATE = "fuel-state-src"
 private const val SRC_FUEL_CITY = "fuel-city-src"
 private const val SRC_PERIGOS = "perigos-src"
+private const val SRC_LUGARES = "lugares-src"
+private const val LAYER_LUGARES = "lugares-symbol"
 
 /** Radares, lombadas e travessias só aparecem a partir deste zoom (abaixo, são pontos demais). */
 private const val PERIGO_MIN_ZOOM = 13f
@@ -188,6 +191,10 @@ fun HunterMap(
     fuelStations: List<ResolvedFuelStation> = emptyList(),
     /** Radares, lombadas e travessias (já filtrados pelas categorias ligadas); a lista só muda quando os quadrados carregam. */
     perigos: List<app.hunter.nav.perigos.PerigoPonto> = emptyList(),
+    /** Sugestões de lugares do rolê aberto (vazia fora dele): um pino por tipo, sem texto. */
+    lugares: List<app.hunter.nav.lugares.LugarComDistancia> = emptyList(),
+    /** Id do lugar escolhido (o mesmo cartão da lista): o pino aparece maior. */
+    lugarSelecionadoId: String? = null,
     stateAverages: List<app.hunter.app.fuel.StateAverage> = emptyList(),
     cityAverages: List<app.hunter.app.fuel.CityAverage> = emptyList(),
     /** Modelo de endereço das imagens de trânsito (null = sem camada) e se ela está ligada. */
@@ -213,6 +220,8 @@ fun HunterMap(
     onNearbyClick: (String) -> Unit = {},
     /** Toque no ponto de uma proposta: recebe o id do encontro. */
     onProposalClick: (String) -> Unit = {},
+    /** Toque no pino de um lugar sugerido: recebe o id (o mesmo da lista). */
+    onLugarClick: (String) -> Unit = {},
     onBoundingBoxChanged: (GeoBox) -> Unit = {},
     onUserGesture: () -> Unit = {},
 ) {
@@ -236,6 +245,7 @@ fun HunterMap(
     val latestFuelClick by rememberUpdatedState(onFuelStationClick)
     val latestNearbyClick by rememberUpdatedState(onNearbyClick)
     val latestProposalClick by rememberUpdatedState(onProposalClick)
+    val latestLugarClick by rememberUpdatedState(onLugarClick)
     val latestBoxChanged by rememberUpdatedState(onBoundingBoxChanged)
     val smoother = remember { MotionSmoother() }
     // Verdadeiro enquanto o laço por quadro roda: o onCameraIdle (que dispararia 60x/s) é ignorado.
@@ -288,6 +298,13 @@ fun HunterMap(
                 if (riders.isNotEmpty()) {
                     riders.first().getStringProperty("id")?.let { id ->
                         latestNearbyClick(id)
+                        return@addOnMapClickListener true
+                    }
+                }
+                val lugarPins = m.queryRenderedFeatures(screenPoint, LAYER_LUGARES)
+                if (lugarPins.isNotEmpty()) {
+                    lugarPins.first().getStringProperty("id")?.let { id ->
+                        latestLugarClick(id)
                         return@addOnMapClickListener true
                     }
                 }
@@ -380,6 +397,13 @@ fun HunterMap(
         // Monta os pontos fora da thread principal; só o setGeoJson volta a ela (a lista já vem filtrada por raio e com teto).
         val fc = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { perigosFeatures(perigos) }
         src.setGeoJson(fc)
+    }
+    LaunchedEffect(style, lugares) {
+        val src = style?.getSourceAs<GeoJsonSource>(SRC_LUGARES) ?: return@LaunchedEffect
+        src.setGeoJson(lugaresFeatures(lugares))
+    }
+    LaunchedEffect(style, lugarSelecionadoId) {
+        style?.getLayer(LAYER_LUGARES)?.setProperties(iconSize(lugarIconSize(lugarSelecionadoId)))
     }
     LaunchedEffect(style, cityAverages) {
         val src = style?.getSourceAs<GeoJsonSource>(SRC_FUEL_CITY) ?: return@LaunchedEffect
@@ -671,6 +695,13 @@ private fun perigosFeatures(perigos: List<app.hunter.nav.perigos.PerigoPonto>): 
         Feature.fromGeometry(Point.fromLngLat(p.lon, p.lat)).also { it.addStringProperty("icon", perigoIconId(p.tipo)) }
     })
 
+/** Tamanho do pino: o escolhido (mesmo `id` do cartão da lista) fica maior; os demais, 1x. */
+private fun lugarIconSize(selecionadoId: String?): Expression =
+    Expression.switchCase(
+        Expression.eq(Expression.get("id"), Expression.literal(selecionadoId ?: "")), Expression.literal(1.4f),
+        Expression.literal(1f),
+    )
+
 /** Motos anônimas: só `id` (sessão aleatória), `rumo`, `destaque` e a imagem; nada que identifique a pessoa. */
 private fun nearbyFeatures(riders: List<Vizinho>, encounter: List<Participante>, carro: Boolean): FeatureCollection =
     FeatureCollection.fromFeatures(
@@ -742,6 +773,7 @@ private fun setupStyle(st: Style, density: Float, dark: Boolean, trafficTileUrl:
     st.addImage("fuel-station", fuelStationBitmap(density))
     app.hunter.nav.perigos.Perigo.values().forEach { st.addImage(perigoIconId(it), perigoBitmap(it, (30 * density).toInt())) }
     // Uma imagem por variante (não por pessoa). A moto laranja do próprio usuário é o marcador "me".
+    app.hunter.nav.lugares.TipoLugar.values().forEach { st.addImage(lugarIconId(it), lugarBitmap(it, (34 * density).toInt())) }
     st.addImage(RIDER_ICON, riderBitmap(density, destaque = false, proprio = false))
     st.addImage(OWN_ICON_SEARCHING, riderBitmap(density, destaque = false, proprio = true))
     st.addImage(RIDER_ICON_COMBINA, riderBitmap(density, destaque = true, proprio = false))
@@ -751,7 +783,7 @@ private fun setupStyle(st: Style, density: Float, dark: Boolean, trafficTileUrl:
     st.addImage(PROPOSAL_ICON, encounterPinBitmap(density, PIN_NORMAL))
     st.addImage(PROPOSAL_ICON_COMBINA, encounterPinBitmap(density, PIN_COMBINA))
     st.addImage(ENCOUNTER_ICON, encounterPinBitmap(density, PIN_ENCONTRO))
-    listOf(SRC_ALT, SRC_ROUTE, SRC_TRAIL, SRC_DEST, SRC_FRIENDS, SRC_NEARBY, SRC_PROPOSALS, SRC_ME, SRC_FUEL, SRC_FUEL_STATE, SRC_FUEL_CITY, SRC_PERIGOS).forEach { st.addSource(GeoJsonSource(it)) }
+    listOf(SRC_ALT, SRC_ROUTE, SRC_TRAIL, SRC_DEST, SRC_FRIENDS, SRC_NEARBY, SRC_PROPOSALS, SRC_ME, SRC_FUEL, SRC_FUEL_STATE, SRC_FUEL_CITY, SRC_PERIGOS, SRC_LUGARES).forEach { st.addSource(GeoJsonSource(it)) }
 
     st.addLayer(
         LineLayer("alt-line", SRC_ALT).withProperties(
@@ -788,6 +820,16 @@ private fun setupStyle(st: Style, density: Float, dark: Boolean, trafficTileUrl:
             iconAllowOverlap(true),
             iconIgnorePlacement(true),
         ).also { it.minZoom = PERIGO_MIN_ZOOM },
+    )
+    // Sugestões de lugares do rolê: acima dos perigos e abaixo dos postos; a fonte fica vazia fora de um rolê aberto.
+    st.addLayer(
+        SymbolLayer(LAYER_LUGARES, SRC_LUGARES).withProperties(
+            iconImage(Expression.get("icon")),
+            org.maplibre.android.style.layers.PropertyFactory.iconAnchor(org.maplibre.android.style.layers.Property.ICON_ANCHOR_BOTTOM),
+            iconSize(lugarIconSize(null)),
+            iconAllowOverlap(true),
+            iconIgnorePlacement(true),
+        ),
     )
     // Marcador do posto: pino da bandeira + etiqueta de preço, uma imagem por posto (ver FuelMarkers.kt).
     st.addLayer(
