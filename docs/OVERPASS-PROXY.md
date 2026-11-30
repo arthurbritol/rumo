@@ -48,7 +48,8 @@ Sem o endereço configurado, o app continua funcionando: usa os servidores públ
 6. **Ligar no app**: em *Settings → Secrets and variables → Actions → Variables → New repository variable*:
    `OVERPASS_PROXY_URL` = o endereço (sem barra no final). O `release.yml` repassa a variável ao app na hora de montar o APK:
    depois de criá-la, a próxima release (qualquer mudança no app na `main` gera uma) já usa o servidor, que o app pede
-   primeiro, caindo nos servidores públicos se ele falhar.
+   primeiro, caindo nos servidores públicos se ele falhar. Para ligar sem esperar uma mudança no app: *Actions → Release →
+   Run workflow*.
 
 ## Desligar
 
@@ -59,4 +60,18 @@ painel da Cloudflare (Workers & Pages → rumo-overpass → Settings → Delete)
 ## Acompanhar o uso
 
 No painel da Cloudflare (Workers & Pages → rumo-overpass → Metrics) aparecem as requisições e os erros. O plano gratuito da Cloudflare tem cota diária de requisições (hoje, 100.000 por dia para Workers) e limites próprios
-para Durable Objects; confira no painel. Quem está na mesma região divide as respostas guardadas, o que reduz as consultas.
+para Durable Objects; confira no painel. 
+**Cota compartilhada.** A cota gratuita (100.000 requisições por dia para Workers e os limites próprios dos Durable
+Objects) vale para a **conta Cloudflare inteira**, dividida com os outros Workers (rolê por perto, trânsito). Cada pedido
+ao proxy custa 1 requisição de Worker mais 1 a 2 de Durable Object, e uma busca de lugares com "Ver mais longe" pode
+fazer algumas centenas. Se a cota acabar, a parte do Overpass degrada sem quebrar (o app cai nos servidores públicos),
+mas o Rolê por perto mostra "indisponível" até as 00:00 UTC.
+
+**Limites conhecidos.**
+- Um valor do Durable Object guarda no máximo ~2 MB: quadrados muito densos são respondidos normalmente, mas **não ficam
+  guardados** (nem há cópia antiga para eles).
+- Se o Overpass estiver muito lento, as primeiras requisições podem esperar até ~22 s antes de o app cair nos servidores
+  públicos.
+
+**Depois de publicar**, rode `curl` duas vezes num quadrado denso (por exemplo `/v1/lugares/1333/664`) e confira na página
+Metrics se há erros de CPU excedida (o plano gratuito dá ~10 ms de CPU por requisição).

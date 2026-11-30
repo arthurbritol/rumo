@@ -343,10 +343,14 @@ Cloudflare Worker em `workers/overpass-proxy`, publicado pelo workflow `deploy-o
   `workers.dev`). Cópia fresca por 24 h (perigos) ou 7 dias (lugares) responde na hora; vencida, o Worker pergunta aos
   espelhos (overpass-api.de, maps.mail.ru, overpass.kumi.systems, nessa ordem; o que falha fica de lado 10 min) e guarda a
   resposta. Se todos falham, devolve a cópia antiga de até 30 dias; sem nada, 502. O cabeçalho `x-rumo-origem` diz
-  `cache`, `fresco` ou `antigo`.
+  `cache`, `fresco` ou `antigo`. Valor acima de ~1,9 MB (quadrado muito denso) é servido mas não guardado. A gravação
+  roda fora do caminho da resposta (`ctx.waitUntil`).
+- **Cota**: a cota gratuita da Cloudflare (100.000 requisições/dia de Worker, mais limites de Durable Objects) é da conta
+  toda, dividida com os outros Workers; cada pedido custa 1 de Worker e 1 a 2 de Durable Object. Sem cota, o app cai nos
+  servidores públicos e o Rolê por perto fica "indisponível" até 00:00 UTC.
 - **Lado do app** (`app.hunter.nav.overpass`, módulo `:navigation`): `ProxyOverpass` (cliente, uma instância para perigos
   e lugares), `PerigoProxyOuEspelhos` e `LugarProxyOuEspelhos` (fontes compostas, ligadas no `HunterApp`). O app tenta o
-  proxy primeiro; falha de rede, HTTP ruim, JSON inválido ou `remark` põe o proxy de lado por 5 min e a consulta cai nos
+  proxy primeiro; falha de rede, HTTP ruim (exceto 404, quadrado fora do Brasil, que só leva aquele quadrado aos servidores públicos), JSON inválido ou `remark` põe o proxy de lado por 5 min e a consulta cai nos
   servidores públicos como antes. Cancelar a coroutine não conta como falha. O endereço vem de
   `BuildConfig.OVERPASS_PROXY_URL` (propriedade Gradle `overpassProxyUrl`, a variável `OVERPASS_PROXY_URL` do repositório
   no `release.yml`); vazio ou que não seja http(s) = proxy desligado.

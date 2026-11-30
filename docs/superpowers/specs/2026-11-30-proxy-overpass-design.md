@@ -1,6 +1,6 @@
 # Proxy do Overpass — desenho e plano
 
-Data: 2026-11-30. Estado: **proposta, nada implementado**. Itens marcados "(decisão minha)" são palpites do desenho, não pedidos do dono.
+Data: 2026-11-30. Estado: **implementado na branch `feat/overpass-proxy`, pendente de publicação**. Itens marcados "(decisão minha)" são palpites do desenho, não pedidos do dono.
 
 ## Por quê
 
@@ -29,7 +29,7 @@ O app consulta o Overpass (OpenStreetMap) direto dos servidores públicos (`over
 - Valida: método GET/HEAD, tipo conhecido, índices inteiros dentro do retângulo do Brasil (como o `traffic-proxy`), senão 404/400. Qualquer outro caminho: 404.
 - Resposta 200: o JSON do Overpass sem alteração, com `content-type: application/json`, `access-control-allow-origin: *` e `x-rumo-origem: fresco|cache|antigo`. Falha total sem cópia guardada: 502 `{"erro": ...}` com `cache-control: no-store`.
 - Espelhos: mesma lista e ordem do app, tempo máximo por tentativa (~12 s, abaixo do limite do Worker), 429/502/504, timeout e JSON com `remark` contam como falha; um espelho que falhou fica de lado por 10 minutos dentro do isolado (melhor esforço; sem estado durável).
-- Cache (Cache API do Cloudflare, por datacenter): cópia "fresca" com validade de **24 h para perigos e 7 dias para lugares** e cópia "antiga" com 30 dias. Ordem: fresca → espelhos → antiga → 502. Só grava resposta 200 que seja JSON válido, sem `remark` e com `elements` (lista, pode ser vazia). Observação: a Cache API é por datacenter, não global, então o compartilhamento vale para quem usa o mesmo datacenter; aceito para a versão 1.
+- Cache (Durable Object, ver "Decisão posterior"): cópia "fresca" com validade de **24 h para perigos e 7 dias para lugares** e cópia "antiga" com 30 dias. Ordem: fresca → espelhos → antiga → 502. Só grava resposta 200 que seja JSON válido, sem `remark` e com `elements` (lista, pode ser vazia).
 - Limites do plano grátis do Cloudflare (100 mil pedidos/dia) não são problema nesta escala; o cache reduz as chamadas aos espelhos.
 
 ## App (decisão minha)
@@ -57,7 +57,7 @@ Ordem: 1 → 2 → (publicar Worker, dono cria a variável) → 3 → 4.
 ## Riscos
 
 - Consultas do Worker e do app divergirem com o tempo (duplicação): mitigado por um teste no Worker com as consultas esperadas e por citar o arquivo do app em comentário; o app sempre pode cair nos espelhos.
-- Cache por datacenter: menos compartilhamento que um cache global; aceitável na versão 1 (alternativa futura: KV/D1).
+- Armazém por Durable Object: um valor guarda ~2 MB no máximo, então quadrados muito densos são servidos mas não guardados.
 - O proxy depende dos mesmos 3 servidores públicos: ele reduz queda percebida (cache, cópia antiga), não elimina a causa.
 - Limite de CPU/tempo do Worker no plano grátis: sem processamento do corpo além de validar JSON; teto de tempo por espelho.
 
@@ -68,3 +68,8 @@ Ordem: 1 → 2 → (publicar Worker, dono cria a variável) → 3 → 4.
 - **Tempos**: o `Http` do app usa conexão 6 s e leitura 25 s com 1 tentativa; o Worker limita cada espelho a ~8 s e o total a ~22 s (3 espelhos), para o proxy responder antes do app desistir.
 - **Brasil**: reaproveitar exatamente `BRAZIL` do `traffic-proxy` (já tem folga nas fronteiras), aplicado ao quadrado.
 - **Janelas**: espelho que falhou fica de lado 10 min dentro do isolado do Worker (como no app); no app, o proxy que falhou fica de lado 5 min (relógio injetável nos testes) e as buscas vão direto aos espelhos nesse período.
+
+## Decisão posterior
+
+O cache é um armazém em Durable Object (a Cache API não funciona em `workers.dev`): uma entrada por quadrado, global, com o
+corpo cru e o instante da gravação; fresca ou antiga é decidido no Worker. A gravação roda em `ctx.waitUntil`.
