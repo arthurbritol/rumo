@@ -7,9 +7,11 @@ import app.hunter.nav.lugares.LugarSource
 import app.hunter.nav.perigos.PerigoPonto
 import app.hunter.nav.perigos.PerigoSource
 import app.hunter.nav.perigos.TileId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 class ProxyOverpassTest {
@@ -39,6 +41,15 @@ class ProxyOverpassTest {
         ProxyOverpass("https://p.example", http).buscar("perigos", tile)
         ProxyOverpass("https://p.example/", http).buscar("lugares", TileId(3, -4))
         assertEquals(listOf("https://p.example/v1/perigos/1450/819", "https://p.example/v1/lugares/3/-4"), http.chamadas)
+    }
+
+    @Test fun `base com espacos e aparada e https vazio desliga`() = runTest {
+        val http = FakeHttp { vazio }
+        ProxyOverpass("  https://p  ", http).buscar("perigos", tile)
+        assertEquals(listOf("https://p/v1/perigos/1450/819"), http.chamadas)
+        val http2 = FakeHttp { vazio }
+        assertNull(ProxyOverpass("https://", http2).buscar("perigos", tile))
+        assertEquals(0, http2.chamadas.size)
     }
 
     @Test fun `base vazia ou invalida nunca chama o proxy`() = runTest {
@@ -152,5 +163,22 @@ class ProxyOverpassTest {
         PerigoProxyOuEspelhos(proxy, FakePerigos()).buscar(tile)
         LugarProxyOuEspelhos(proxy, FakeLugares()).buscar(tile)
         assertEquals(1, http.chamadas.size)
+    }
+
+    @Test fun `cancelamento propaga e nao poe o proxy de lado`() = runTest {
+        var cancelar = true
+        val http = FakeHttp { if (cancelar) throw CancellationException("cancelado") else vazio }
+        val proxy = ProxyOverpass("https://p", http) { 0L }
+        assertFailsWith<CancellationException> { proxy.buscar("perigos", tile) }
+        val ep = FakePerigos()
+        val el = FakeLugares()
+        assertFailsWith<CancellationException> { PerigoProxyOuEspelhos(proxy, ep).buscar(tile) }
+        assertFailsWith<CancellationException> { LugarProxyOuEspelhos(proxy, el).buscar(tile) }
+        assertEquals(0, ep.chamadas)
+        assertEquals(0, el.chamadas)
+        assertEquals(3, http.chamadas.size)
+        cancelar = false
+        assertEquals(vazio, proxy.buscar("perigos", tile))
+        assertEquals(4, http.chamadas.size)
     }
 }
