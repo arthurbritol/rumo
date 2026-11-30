@@ -154,4 +154,15 @@ class LugarRepositorioTest {
         assertEquals(Pair(1.0, 2.0), centroDoGrupo(emptyList(), propria = 1.0 to 2.0))
         assertEquals(null, centroDoGrupo(emptyList(), propria = null))
     }
+
+    @Test fun `avisa o acumulado a cada quadrado, do mais proximo para fora`() = runTest {
+        val tiles = quadradosNoRaio(lat, lon, 15.0)
+        val parciais = ArrayList<List<Lugar>>()
+        val r = repo(FonteFalsa(conteudo = { listOf(lugarEm(it)) }), MemoriaCache())
+            .carregar(lat, lon, 15.0) { parciais += it }
+        assertEquals(tiles.size, parciais.size)
+        assertEquals(listOf(lugarEm(tiles.first())), parciais.first())
+        assertEquals((1..tiles.size).toList(), parciais.map { it.size })
+        assertEquals(parciais.last(), assertIs<ResultadoLugares.Ok>(r).lugares)
+    }
 }

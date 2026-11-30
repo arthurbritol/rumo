@@ -15,6 +15,8 @@ import app.hunter.social.MemberState
 import app.hunter.social.NoReach
 import app.hunter.social.RolePlan
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -28,7 +30,7 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LugaresDoRoleViewModelTest {
-    private val agora = 1_000_000_000_000L
+    private var agora = 1_000_000_000_000L
     private val lat = -8.05
     private val lon = -34.93
 
@@ -39,10 +41,15 @@ class LugaresDoRoleViewModelTest {
         override fun gravar(tile: TileId, q: LugarQuadrado) { dados[tile] = q }
     }
 
-    private class Fonte(var falhar: Boolean = false, val conteudo: (TileId) -> List<Lugar> = { emptyList() }) : LugarSource {
+    private class Fonte(
+        var falhar: Boolean = false,
+        val atraso: Long = 0,
+        val conteudo: (TileId) -> List<Lugar> = { emptyList() },
+    ) : LugarSource {
         val pedidos = ArrayList<TileId>()
         override suspend fun buscar(tile: TileId): List<Lugar> {
             pedidos += tile
+            if (atraso > 0) delay(atraso)
             if (falhar) throw IOException("sem rede")
             return conteudo(tile)
         }
@@ -50,14 +57,22 @@ class LugaresDoRoleViewModelTest {
 
     private val cache = MemoriaCache()
     private var fonte = Fonte()
+    private var semRedeAgora = false
 
-    private fun TestScope.vm(semRede: Boolean = false, aoVivo: Map<String, LiveLocation> = emptyMap()) = LugaresDoRoleViewModel(
-        LugarRepositorio(fonte, cache, { agora }, intervaloMinMs = 0, io = EmptyCoroutineContext),
-        backgroundScope,
-        clock = { agora },
-        aoVivo = { aoVivo },
-        semRede = { semRede },
-    )
+    private fun TestScope.vm(semRede: Boolean = false, aoVivo: Map<String, LiveLocation> = emptyMap()): LugaresDoRoleViewModel {
+        semRedeAgora = semRede
+        return LugaresDoRoleViewModel(
+            LugarRepositorio(fonte, cache, { agora }, intervaloMinMs = 0, io = EmptyCoroutineContext),
+            backgroundScope,
+            clock = { agora },
+            aoVivo = { aoVivo },
+            semRede = { semRedeAgora },
+        )
+    }
+
+    /** Um lugar $ no meio de cada quadrado. */
+    private fun umPorQuadrado(t: TileId) =
+        listOf(Lugar("q${t.ix}_${t.iy}", "q", t.sul + 0.05, t.oeste + 0.05, TipoLugar.COMIDA, FaixaPreco.BARATO, null))
 
     private fun membro(uid: String, budget: Double?, state: MemberState = MemberState.ACCEPTED) = Member(uid, uid, state, budget, 1.0)
     private fun plano(reach: Double?, noReach: NoReach? = null) = RolePlan(200.0, 1.0, reach, noReach, emptyList())
@@ -255,5 +270,124 @@ class LugaresDoRoleViewModelTest {
         v.atualizar(ms, plano(10.0), propria = null)
         runCurrent()
         assertEquals(TileId.de(lat, lon), fonte.pedidos.first())
+    }
+
+    @Test fun `publica os lugares parciais enquanto a varredura anda`() = runTest {
+        fonte = Fonte(atraso = 100, conteudo = ::umPorQuadrado)
+        val v = vm()
+        v.atualizar(membros, plano(25.0), emptyList(), lat to lon)
+        runCurrent()
+        advanceTimeBy(150) // 1º quadrado (o do centro) respondeu, o 2º está em andamento
+        runCurrent()
+        val parcial = v.ui.value
+        assertEquals(EstadoLugares.CARREGANDO, parcial.estado)
+        val c = TileId.de(lat, lon)
+        assertEquals(listOf("q${c.ix}_${c.iy}"), parcial.itens.map { it.lugar.id })
+        advanceTimeBy(100L * 40)
+        runCurrent()
+        assertEquals(EstadoLugares.OK, v.ui.value.estado)
+        assertEquals(quadradosNoRaio(lat, lon, 25.0).size, fonte.pedidos.size)
+        assertTrue(v.ui.value.itens.size > 1)
+    }
+
+    @Test fun `nova busca cancela a varredura em andamento e ela nao sobrescreve o estado novo`() = runTest {
+        // Só a região do primeiro centro tem lugares; o novo centro (5° ao norte) não tem nada.
+        fonte = Fonte(atraso = 100, conteudo = { t -> if (t.iy < 850) umPorQuadrado(t) else emptyList() })
+        val v = vm()
+        v.atualizar(membros, plano(25.0), emptyList(), lat to lon)
+        runCurrent()
+        advanceTimeBy(250)
+        runCurrent()
+        assertTrue(v.ui.value.itens.isNotEmpty())
+        v.atualizar(membros, plano(25.0), emptyList(), lat + 5.0 to lon)
+        advanceTimeBy(100L * 80)
+        runCurrent()
+        assertEquals(EstadoLugares.VAZIO, v.ui.value.estado)
+        assertEquals(emptyList(), v.ui.value.itens)
+        val antigos = quadradosNoRaio(lat, lon, 25.0).toSet()
+        assertTrue(fonte.pedidos.count { it in antigos } < antigos.size, "a varredura antiga devia ter parado")
+    }
+
+    @Test fun `ampliar no meio da varredura cancela a anterior e fica com o raio novo`() = runTest {
+        fonte = Fonte(atraso = 100, conteudo = ::umPorQuadrado)
+        val v = vm()
+        v.atualizar(membros, plano(130.0), emptyList(), lat to lon)
+        runCurrent()
+        advanceTimeBy(250)
+        runCurrent()
+        v.ampliar()
+        advanceTimeBy(100L * 200)
+        runCurrent()
+        val ui = v.ui.value
+        assertEquals(50.0, ui.raioKm)
+        assertEquals(EstadoLugares.OK, ui.estado)
+        assertTrue(ui.itens.any { it.distanciaKm > 25.0 })
+    }
+
+    @Test fun `tentar novamente depois de ERRO refaz a busca`() = runTest {
+        fonte = Fonte(falhar = true, conteudo = ::umPorQuadrado)
+        val v = vm()
+        v.atualizar(membros, plano(10.0), emptyList(), lat to lon)
+        runCurrent()
+        assertEquals(EstadoLugares.ERRO, v.ui.value.estado)
+        fonte.falhar = false
+        agora += 3_600_000L // passou o recuo
+        v.tentarNovamente()
+        runCurrent()
+        assertEquals(EstadoLugares.OK, v.ui.value.estado)
+    }
+
+    @Test fun `atualizar depois de ERRO refaz a busca mesmo sem mover`() = runTest {
+        fonte = Fonte(falhar = true, conteudo = ::umPorQuadrado)
+        val v = vm()
+        v.atualizar(membros, plano(10.0), emptyList(), lat to lon)
+        runCurrent()
+        assertEquals(EstadoLugares.ERRO, v.ui.value.estado)
+        fonte.falhar = false
+        agora += 3_600_000L
+        v.atualizar(membros, plano(10.0), emptyList(), lat to lon)
+        runCurrent()
+        assertEquals(EstadoLugares.OK, v.ui.value.estado)
+    }
+
+    @Test fun `OFFLINE refaz ao atualizar quando a rede volta, e nao refaz enquanto continua sem rede`() = runTest {
+        fonte = Fonte(conteudo = ::umPorQuadrado)
+        cache.dados[TileId.de(lat, lon)] = LugarQuadrado(0L, listOf(lugar("velho", FaixaPreco.BARATO, dLat = 0.0)))
+        val v = vm(semRede = true)
+        v.atualizar(membros, plano(10.0), emptyList(), lat to lon)
+        runCurrent()
+        assertEquals(EstadoLugares.OFFLINE, v.ui.value.estado)
+        val leituras = cache.leituras
+        v.atualizar(membros, plano(10.0), emptyList(), lat to lon)
+        runCurrent()
+        assertEquals(leituras, cache.leituras)
+        assertEquals(emptyList(), fonte.pedidos)
+        semRedeAgora = false
+        v.atualizar(membros, plano(10.0), emptyList(), lat to lon)
+        runCurrent()
+        assertEquals(EstadoLugares.OK, v.ui.value.estado)
+        assertTrue(fonte.pedidos.isNotEmpty())
+    }
+
+    @Test fun `mudanca do alcance nao desfaz o raio ampliado`() = runTest {
+        val v = vm()
+        v.atualizar(membros, plano(130.0), emptyList(), lat to lon)
+        runCurrent()
+        v.ampliar(); runCurrent()
+        v.ampliar(); runCurrent()
+        assertEquals(100.0, v.ui.value.raioKm)
+        val leituras = cache.leituras
+        v.atualizar(membros, plano(130.3), emptyList(), lat to lon) // dentro da tolerância: nada muda
+        runCurrent()
+        assertEquals(leituras, cache.leituras)
+        assertEquals(100.0, v.ui.value.raioKm)
+        v.atualizar(membros, plano(160.0), emptyList(), lat to lon)
+        runCurrent()
+        assertEquals(100.0, v.ui.value.raioKm)
+        assertTrue(v.ui.value.podeAmpliar)
+        v.atualizar(membros, plano(80.0), emptyList(), lat to lon)
+        runCurrent()
+        assertEquals(80.0, v.ui.value.raioKm)
+        assertFalse(v.ui.value.podeAmpliar)
     }
 }

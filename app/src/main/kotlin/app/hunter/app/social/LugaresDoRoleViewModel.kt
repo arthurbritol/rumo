@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /** Situação da seção "Sugestões para o rolê". */
 enum class EstadoLugares { SEM_ALCANCE, SEM_ORCAMENTO, SEM_POSICAO, CARREGANDO, OK, VAZIO, ERRO, OFFLINE }
@@ -73,6 +74,8 @@ class LugaresDoRoleViewModel(
     val ui: StateFlow<LugaresUi> = _ui.asStateFlow()
 
     private var job: Job? = null
+    /** Sobe a cada busca nova ou parada; só a busca da geração atual publica. */
+    private var geracao = 0
     private var alcance: Double? = null
     private var menor: Double? = null
     /** Centro da última busca. */
@@ -105,12 +108,18 @@ class LugaresDoRoleViewModel(
             return
         }
         val anterior = centro
-        val mudouAlcance = reach != alcance
-        val refazer = anterior == null || mudouAlcance || m != menor ||
+        val antes = alcance
+        val mudouAlcance = antes == null || abs(reach - antes) > TOLERANCIA_ALCANCE_KM
+        // Depois de ERRO/OFFLINE, com rede de novo, tenta outra vez mesmo sem mudança.
+        val repetir = (situacao == EstadoLugares.ERRO || situacao == EstadoLugares.OFFLINE) && !semRede()
+        val refazer = anterior == null || mudouAlcance || m != menor || repetir ||
             distanciaKm(anterior.first, anterior.second, c.first, c.second) > MOVIMENTO_MIN_KM
         if (!refazer) return
-        raio = if (mudouAlcance) proximoPasso(0.0, reach) else raio.coerceAtMost(reach)
-        alcance = reach
+        if (mudouAlcance) {
+            // Mantém o raio que o usuário ampliou; só corta se o alcance novo ficou abaixo dele.
+            raio = maxOf(raio, proximoPasso(0.0, reach)).coerceAtMost(reach)
+            alcance = reach
+        }
         menor = m
         centro = c
         buscar()
@@ -121,6 +130,12 @@ class LugaresDoRoleViewModel(
         val r = alcance ?: return
         if (centro == null || raio >= r) return
         raio = proximoPasso(raio, r)
+        buscar()
+    }
+
+    /** Refaz a busca no raio atual (ex.: depois de ERRO ou OFFLINE). Sem busca anterior, não faz nada. */
+    fun tentarNovamente() {
+        if (centro == null || alcance == null) return
         buscar()
     }
 
@@ -138,10 +153,19 @@ class LugaresDoRoleViewModel(
         val c = centro ?: return
         val r = raio
         job?.cancel()
+        val minha = ++geracao
         situacao = EstadoLugares.CARREGANDO
         publicar()
         job = scope.launch {
-            when (val res = repo.carregar(c.first, c.second, r, offline = semRede())) {
+            val res = repo.carregar(c.first, c.second, r, offline = semRede()) { parcial ->
+                // Uma varredura cancelada/substituída nunca escreve por cima da nova.
+                if (minha == geracao) {
+                    lugares = parcial
+                    publicar()
+                }
+            }
+            if (minha != geracao) return@launch
+            when (res) {
                 is ResultadoLugares.Ok -> {
                     lugares = res.lugares
                     situacao = if (res.incompleto) EstadoLugares.OFFLINE else EstadoLugares.OK
@@ -157,6 +181,7 @@ class LugaresDoRoleViewModel(
 
     private fun parar(estado: EstadoLugares, m: Double?) {
         job?.cancel()
+        geracao++
         job = null
         alcance = null
         centro = null
@@ -180,6 +205,8 @@ class LugaresDoRoleViewModel(
     companion object {
         /** Quanto o centro precisa andar (km) para refazer a busca. */
         const val MOVIMENTO_MIN_KM = 2.0
+        /** Variação do alcance sugerido (km) abaixo da qual ele conta como o mesmo. */
+        const val TOLERANCIA_ALCANCE_KM = 0.5
         /** Passos de "ver mais longe" (km); o último passo é sempre o alcance do rolê. */
         val PASSOS_KM = listOf(25.0, 50.0, 100.0)
 

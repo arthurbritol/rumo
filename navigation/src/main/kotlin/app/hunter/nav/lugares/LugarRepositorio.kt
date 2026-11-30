@@ -69,7 +69,17 @@ class LugarRepositorio(
     private var bloqueadoAte = Long.MIN_VALUE / 2
     private var ultimaRede = Long.MIN_VALUE / 2
 
-    suspend fun carregar(centroLat: Double, centroLon: Double, raioKm: Double, offline: Boolean = false): ResultadoLugares {
+    /**
+     * [aoProgresso] recebe o acumulado (sem repetidos) depois de cada quadrado que trouxe lugar novo, na ordem da varredura (do centro para
+     * fora), para a tela mostrar os mais próximos enquanto os distantes ainda chegam. Chamado no contexto de quem chamou.
+     */
+    suspend fun carregar(
+        centroLat: Double,
+        centroLon: Double,
+        raioKm: Double,
+        offline: Boolean = false,
+        aoProgresso: (List<Lugar>) -> Unit = {},
+    ): ResultadoLugares {
         val tiles = quadradosNoRaio(centroLat, centroLon, raioKm)
         val lugares = LinkedHashMap<String, Lugar>()
         var incompleto = false
@@ -85,7 +95,9 @@ class LugarRepositorio(
             if (q != null) {
                 algum = true
                 // Lugar na divisa pode vir nos dois quadrados com o mesmo id.
+                val antes = lugares.size
                 q.lugares.forEach { lugares.putIfAbsent(it.id, it) }
+                if (lugares.size > antes) aoProgresso(lugares.values.toList())
             }
         }
         return if (algum) ResultadoLugares.Ok(lugares.values.toList(), incompleto) else ResultadoLugares.Erro
