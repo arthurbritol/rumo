@@ -240,6 +240,77 @@ class LugaresDoRoleViewModelTest {
         assertEquals(TileId.de(lat, lon), fonte.pedidos.first())
     }
 
+    @Test fun `o aparelho proprio entra na media com o amigo ao vivo`() = runTest {
+        val v = vm()
+        // amigo 0,6 grau ao norte + aparelho 0,6 ao sul: média = lat
+        v.atualizar(membros, plano(10.0), listOf(lat + 0.6 to lon), lat - 0.6 to lon)
+        runCurrent()
+        assertEquals(TileId.de(lat, lon), fonte.pedidos.first())
+    }
+
+    @Test fun `so o aparelho proprio vira o centro`() = runTest {
+        val v = vm()
+        v.atualizar(membros, plano(10.0), emptyList(), lat to lon)
+        runCurrent()
+        assertEquals(TileId.de(lat, lon), fonte.pedidos.first())
+    }
+
+    @Test fun `o aparelho proprio nao duplica quando so ha ele`() = runTest {
+        val v = vm(aoVivo = mapOf("b" to LiveLocation(lat + 0.6, lon, updatedAtMs = agora)))
+        v.atualizar(membros, plano(10.0), propria = lat - 0.6 to lon)
+        runCurrent()
+        assertEquals(TileId.de(lat, lon), fonte.pedidos.first())
+    }
+
+    @Test fun `pausar cancela a varredura sem apagar os itens`() = runTest {
+        fonte = Fonte(atraso = 100, conteudo = ::umPorQuadrado)
+        val v = vm()
+        v.atualizar(membros, plano(25.0), emptyList(), lat to lon)
+        runCurrent()
+        advanceTimeBy(150)
+        runCurrent()
+        val antes = v.ui.value.itens
+        assertTrue(antes.isNotEmpty())
+        v.selecionar(antes.first().lugar.id)
+        v.pausar()
+        val pedidos = fonte.pedidos.size
+        advanceTimeBy(100L * 80)
+        runCurrent()
+        assertEquals(pedidos, fonte.pedidos.size, "nenhum quadrado novo depois de pausar")
+        assertEquals(antes, v.ui.value.itens)
+        assertEquals(antes.first().lugar.id, v.ui.value.selecionadoId)
+    }
+
+    @Test fun `depois de pausar o proximo atualizar retoma a varredura`() = runTest {
+        fonte = Fonte(atraso = 100, conteudo = ::umPorQuadrado)
+        val v = vm()
+        v.atualizar(membros, plano(25.0), emptyList(), lat to lon)
+        runCurrent()
+        advanceTimeBy(150)
+        runCurrent()
+        v.pausar()
+        advanceTimeBy(100L * 80)
+        runCurrent()
+        assertTrue(v.ui.value.estado != EstadoLugares.OK)
+        v.atualizar(membros, plano(25.0), emptyList(), lat to lon) // mesma posição e alcance
+        advanceTimeBy(100L * 80)
+        runCurrent()
+        assertEquals(EstadoLugares.OK, v.ui.value.estado)
+    }
+
+    @Test fun `pausar sem varredura em andamento nao muda nada`() = runTest {
+        fonte = Fonte(conteudo = ::umPorQuadrado)
+        val v = vm()
+        v.atualizar(membros, plano(10.0), emptyList(), lat to lon)
+        runCurrent()
+        val pedidos = fonte.pedidos.size
+        v.pausar()
+        v.atualizar(membros, plano(10.0), emptyList(), lat to lon)
+        runCurrent()
+        assertEquals(pedidos, fonte.pedidos.size)
+        assertEquals(EstadoLugares.OK, v.ui.value.estado)
+    }
+
     @Test fun `selecionar guarda o cartao escolhido`() = runTest {
         fonte = Fonte { t -> if (t == TileId.de(lat + 0.01, lon)) listOf(lugar("node/1", FaixaPreco.BARATO)) else emptyList() }
         val v = vm()

@@ -311,7 +311,7 @@ OpenStreetMap via Overpass. Desenho completo na
 - **`:app`**: `social/LugaresDoRoleViewModel` (estados `SEM_ALCANCE`, `SEM_ORCAMENTO`, `SEM_POSICAO`, `CARREGANDO`,
   `OK`, `VAZIO`, `ERRO`, `OFFLINE`), `ui/LugaresSection`/`LugarCard` (lista na tela do rolê), `ui/LugarMarkers` e
   `HunterMap` (camada de pinos; o cartão do lugar fica sobre o mapa).
-- **Fluxo**: o centro é a média das posições ao vivo de quem aceitou o rolê (ou a sua, se for só você); o raio é o
+- **Fluxo**: o centro é a média das posições ao vivo dos amigos que aceitaram o rolê e a do próprio aparelho (só a sua, se não houver amigo ao vivo); o raio é o
   alcance do rolê, ampliado por "Ver mais longe" em passos de 25, 50, 100 km e o alcance. O repositório varre os
   quadrados de 0,1° que tocam o círculo, do centro para fora, um por vez, com intervalo mínimo e recuo exponencial
   após falha; cada quadrado novo publica um resultado parcial (a lista cresce enquanto carrega). Cache válido não vai
@@ -319,11 +319,11 @@ OpenStreetMap via Overpass. Desenho completo na
 - **Filtro de preço**: pelo menor orçamento do rolê, para ninguém ficar de fora: abaixo de R$ 120 só `$`; de 120 a
   300 `$` e `$$`; a partir de 300 todas. A faixa é estimada pelo tipo de lugar (não é preço real); o horário de
   funcionamento é só o texto cru do OSM.
-- **Cache `lugares-v1`**: arquivos `lugares-v1/{ix}_{iy}.json` na pasta de cache do app, um por quadrado de 0,1°,
+- **Cache `lugares-v1`**: arquivos `lugares-v1/{ix}_{iy}.json` na pasta de arquivos do app (`filesDir`, não a de cache), um por quadrado de 0,1°,
   versionados, gravados de forma atômica e válidos por 30 dias; arquivo corrompido ou de outra versão vale como
-  ausente. Sem Room. Sem rede ou em recuo, usa o cache mesmo vencido e o estado fica `OFFLINE` ("Sem conexão", mostra
+  ausente. Sem Room. Nada é removido automaticamente (arquivos vencidos só são sobrescritos quando o quadrado é buscado de novo). Sem rede ou em recuo, usa o cache mesmo vencido e o estado fica `OFFLINE` ("Sem conexão", mostra
   o último dado).
-- **Pinos no mapa**: aparecem só nas abas Mapa e Amigos; tocar num pino abre o cartão sobre o mapa com "Ir até lá",
+- **Pinos no mapa**: aparecem na aba Mapa enquanto um rolê está aberto (persistem ao trocar da aba Amigos, que cobre o mapa), e não durante navegação ou gravação; tocar num pino abre o cartão sobre o mapa com "Ir até lá",
   que abre a prévia da rota até o lugar.
 - **Privacidade**: para o Overpass vai só o retângulo do quadrado de 0,1° (caixa de coordenadas arredondada); nunca a
   posição exata, o id do rolê, os orçamentos ou quem participa. Nada é enviado ao Firebase nem ao servidor do rolê

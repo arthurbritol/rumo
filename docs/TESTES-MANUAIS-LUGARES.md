@@ -5,11 +5,11 @@ Para fazer com **um aparelho (ou emulador) logado**, com um rolê em grupo e ace
 Preparação:
 - Moto ativa (e, no cenário 9, um carro cadastrado), numa região com lugares no OpenStreetMap (cidade). Localização permitida.
 - Um rolê em grupo (Amigos), com você e, se possível, um amigo com localização compartilhada. Para dois orçamentos, use duas contas ou edite o seu e o do convidado.
-- Lembrete: o OpenStreetMap é incompleto; faltar um lugar que você conhece não é defeito. A faixa `$` é estimativa pelo tipo do lugar.
+- Lembrete: o OpenStreetMap é incompleto; faltar um lugar que você conhece não é defeito. A faixa (`$`, `$$`, `$$$`) é estimada pelo tipo do lugar.
 
 ## Cenário 1: orçamentos 80 e 250 (só `$`)
 
-- [ ] 1.1 No rolê, orçamentos 80 e 250. A tela do rolê mostra a seção de sugestões de lugares (comida, bebida, passeios) com raio igual ao alcance (ou 25 km, se o alcance for maior).
+- [ ] 1.1 No rolê, orçamentos 80 e 250. A tela do rolê mostra a seção de sugestões de lugares (comida, bebida, passeios) com raio inicial de 25 km ou o alcance, o que for menor.
 - [ ] 1.2 A lista carrega aos poucos (resultados parciais) e todos os lugares têm faixa `$`. Nenhum `$$` nem `$$$`.
 - [ ] 1.3 Os filtros por tipo (comida, bebida, passeio) mudam a lista sem nova espera.
 - [ ] 1.4 Os lugares vêm ordenados do mais perto para o mais longe, com a distância; só aparecem lugares com nome.
@@ -25,7 +25,7 @@ Preparação:
 
 ## Cenário 4: sem internet (modo avião)
 
-- [ ] 4.1 Com os lugares já carregados, ligue o modo avião e reabra o rolê: a lista continua (cache) com o aviso "Sem conexão".
+- [ ] 4.1 Com os lugares já carregados, ligue o modo avião e reabra o rolê: a lista continua (cache). Com o cache todo recente a seção mostra a lista normal; o aviso "Sem conexão" na seção só aparece quando algum quadrado não pôde ser buscado (cache vencido ou região parcialmente carregada).
 - [ ] 4.2 Em uma região nunca carregada, sem internet: erro com o botão "Tentar de novo". Desligue o modo avião e toque nele (ou volte ao app): a lista carrega.
 - [ ] 4.3 Servidor do Overpass fora do ar ou lento: a lista mostra o que já veio e o aviso, sem travar a tela.
 
@@ -47,11 +47,11 @@ Preparação:
 - [ ] 7.1 No cartão, toque em "Ir até lá": abre a prévia da rota até o lugar, com o perfil do veículo ativo.
 - [ ] 7.2 Inicie a navegação: o cartão e os pinos não atrapalham.
 
-## Cenário 8: pinos só no Mapa e em Amigos
+## Cenário 8: pinos só na aba Mapa
 
 - [ ] 8.1 Mude para as outras abas (Garagem, Perfil, etc.): os pinos de lugares **não** aparecem (nem o cartão).
-- [ ] 8.2 Aba Amigos: os pinos aparecem.
-- [ ] 8.3 Durante a navegação e a gravação de viagem, nenhum pino de lugar aparece.
+- [ ] 8.2 Aba Amigos: a tela cobre o mapa, então os pinos não se veem ali; com o rolê aberto eles persistem e aparecem na aba Mapa.
+- [ ] 8.3 Durante a navegação e a gravação de viagem, nenhum pino de lugar aparece (e voltam ao terminar).
 - [ ] 8.4 Volte ao Mapa: os pinos voltam.
 
 ## Cenário 9: moto e carro

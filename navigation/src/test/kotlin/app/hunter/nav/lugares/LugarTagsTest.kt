@@ -11,6 +11,12 @@ class LugarTagsTest {
     @Test fun `restaurante simples e medio`() = assertEquals(TipoLugar.COMIDA to FaixaPreco.MEDIO, c("amenity" to "restaurant"))
     @Test fun `churrascaria e cara`() = assertEquals(TipoLugar.COMIDA to FaixaPreco.CARO, c("amenity" to "restaurant", "cuisine" to "steak_house"))
     @Test fun `cafe e barato`() = assertEquals(TipoLugar.COMIDA to FaixaPreco.BARATO, c("amenity" to "cafe"))
+    @Test fun `sorveteria e praca de alimentacao sao comida barata`() {
+        assertEquals(TipoLugar.COMIDA to FaixaPreco.BARATO, c("amenity" to "ice_cream"))
+        assertEquals(TipoLugar.COMIDA to FaixaPreco.BARATO, c("amenity" to "food_court"))
+    }
+    @Test fun `biergarten e bebida media`() = assertEquals(TipoLugar.BEBIDA to FaixaPreco.MEDIO, c("amenity" to "biergarten"))
+    @Test fun `zoologico e caro`() = assertEquals(TipoLugar.PASSEIO to FaixaPreco.CARO, c("tourism" to "zoo"))
     @Test fun `bar e bebida media`() = assertEquals(TipoLugar.BEBIDA to FaixaPreco.MEDIO, c("amenity" to "bar"))
     @Test fun `mirante e passeio barato`() = assertEquals(TipoLugar.PASSEIO to FaixaPreco.BARATO, c("tourism" to "viewpoint"))
     @Test fun `parque e barato`() = assertEquals(TipoLugar.PASSEIO to FaixaPreco.BARATO, c("leisure" to "park"))

@@ -18,8 +18,12 @@ fun lugarIconId(t: TipoLugar): String = when (t) {
     TipoLugar.PASSEIO -> "lugar-passeio"
 }
 
-/** Os pinos e o cartão só valem no Mapa ou em Amigos (onde o rolê abre) e fora da navegação; nas outras abas ficariam parados. */
-fun lugaresVisiveis(tab: Tab, navegando: Boolean): Boolean = !navegando && (tab == Tab.Map || tab == Tab.Friends)
+/**
+ * Os pinos e o cartão só valem no Mapa ou em Amigos (onde o rolê abre), fora da navegação e sem gravação; nas outras abas
+ * ficariam parados. (Em Amigos a tela é opaca: os pinos só se veem na aba Mapa.)
+ */
+fun lugaresVisiveis(tab: Tab, navegando: Boolean, gravando: Boolean): Boolean =
+    !navegando && !gravando && (tab == Tab.Map || tab == Tab.Friends)
 
 /**
  * O cartão do lugar escolhido só aparece com o mapa ocioso e nenhum outro cartão/painel na faixa de baixo (prévia, posto, moto,

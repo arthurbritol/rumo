@@ -63,7 +63,7 @@ class OverpassLugarSource(
         fun consulta(t: TileId): String {
             val bbox = String.format(Locale.ROOT, "%.4f,%.4f,%.4f,%.4f", t.sul, t.oeste, t.norte, t.leste)
             return "[out:json][timeout:25];(" +
-                "nwr[\"name\"][\"amenity\"~\"^(restaurant|cafe|fast_food|bar|pub)\$\"]($bbox);" +
+                "nwr[\"name\"][\"amenity\"~\"^(restaurant|cafe|fast_food|bar|pub|ice_cream|food_court|biergarten)\$\"]($bbox);" +
                 "nwr[\"name\"][\"tourism\"~\"^(viewpoint|picnic_site|attraction|artwork|museum|gallery|zoo|aquarium|theme_park)\$\"]($bbox);" +
                 "nwr[\"name\"][\"leisure\"~\"^(park|garden|nature_reserve|beach_resort)\$\"]($bbox);" +
                 "nwr[\"name\"][\"natural\"~\"^(waterfall|peak)\$\"]($bbox);" +

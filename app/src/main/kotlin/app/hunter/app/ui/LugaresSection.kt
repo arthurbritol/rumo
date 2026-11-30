@@ -16,7 +16,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.hunter.app.social.EstadoLugares
@@ -58,15 +61,22 @@ fun rotuloDistancia(km: Double): String = when {
     else -> "${Math.round(km)} km"
 }
 
-/** Texto principal de cada situação da seção (o OK traz a faixa do menor orçamento e o aviso de cobertura). */
+/** Faixa de preço estimada para o menor orçamento do grupo (quando há) e o aviso de cobertura do OpenStreetMap. */
+fun notaDeCobertura(ui: LugaresUi): String =
+    (ui.menorOrcamento?.let { "Faixa de preço estimada para o menor orçamento do grupo: ${moneyLabel(it)}. " } ?: "") + AVISO_COBERTURA_OSM
+
+/** Sem conexão mas com itens na lista (cache): o texto do estado não traz a nota, então ela vem à parte. Nulo nos demais casos. */
+fun notaAvulsa(ui: LugaresUi): String? =
+    if (ui.estado == EstadoLugares.OFFLINE && ui.itens.isNotEmpty()) notaDeCobertura(ui) else null
+
+/** Texto principal de cada situação da seção (OK e VAZIO trazem a faixa do menor orçamento e o aviso de cobertura). */
 fun textoDoEstado(e: EstadoLugares, ui: LugaresUi): String = when (e) {
     EstadoLugares.SEM_ALCANCE -> "Ainda não há alcance sugerido para este rolê, então não dá para sugerir lugares."
     EstadoLugares.SEM_ORCAMENTO -> noReachMessage(NoReach.NO_BUDGETS)
     EstadoLugares.SEM_POSICAO -> "Ative a localização para ver sugestões perto do grupo."
     EstadoLugares.CARREGANDO -> "Buscando lugares…"
-    EstadoLugares.OK ->
-        (ui.menorOrcamento?.let { "Faixa de preço estimada para o menor orçamento do grupo: ${moneyLabel(it)}. " } ?: "") + AVISO_COBERTURA_OSM
-    EstadoLugares.VAZIO -> "Nada encontrado no alcance"
+    EstadoLugares.OK -> notaDeCobertura(ui)
+    EstadoLugares.VAZIO -> "Nada encontrado no alcance. " + notaDeCobertura(ui)
     EstadoLugares.ERRO -> "Não foi possível buscar os lugares agora."
     EstadoLugares.OFFLINE -> "Sem conexão. Mostrando o último dado carregado."
 }
@@ -121,6 +131,10 @@ fun LugaresSection(
             }
         }
 
+        notaAvulsa(ui)?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+        }
+
         ui.itens.forEach { item ->
             LugarCard(item, selecionado = item.lugar.id == ui.selecionadoId, onSelecionar = onSelecionar, onIr = onIr)
         }
@@ -136,6 +150,7 @@ private fun FiltroChip(texto: String, selecionado: Boolean, onClick: () -> Unit)
     val cor = if (selecionado) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     Surface(
         onClick = onClick,
+        modifier = Modifier.semantics { selected = selecionado; role = Role.RadioButton },
         shape = RoundedCornerShape(50),
         color = if (selecionado) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surface,
         border = BorderStroke(

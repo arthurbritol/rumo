@@ -342,6 +342,7 @@ private fun HunterRoot(
     val abas = abasVisiveis(tipoAtivo)
     LaunchedEffect(tipoAtivo) { if (!podPermitido(tipoAtivo) && Tab.entries[tabIndex] == Tab.Pod) tabIndex = Tab.Map.ordinal }
     val nav by vm.nav.collectAsStateWithLifecycle()
+    val gravandoRota by vm.recording.collectAsStateWithLifecycle()
 
     // Toda vez que o app volta para a frente (o processo pode ficar vivo por dias): procura versão nova.
     // Também recalcula a semana dos amigos e publica (respeitando o intervalo mínimo).
@@ -371,6 +372,8 @@ private fun HunterRoot(
             }
         },
     )
+    // A varredura de lugares do rolê não segue em segundo plano; retoma no próximo atualizar.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { lugaresVm.pausar() }
     var ticker by remember { mutableStateOf(0L) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle, tab == Tab.Map) {
@@ -469,9 +472,9 @@ private fun HunterRoot(
                 val lugaresUi by lugaresVm.ui.collectAsStateWithLifecycle()
                 MapScreen(
                     vm, friends = friendMarkers, social = socialVm, onAlturaEmbaixo = { embaixoDp = it },
-                    // Só no Mapa ou em Amigos e fora da navegação; nas outras abas os pinos ficariam parados (sem novas atualizações).
-                    lugares = if (lugaresVisiveis(tab, nav.active)) lugaresUi.itens else emptyList(),
-                    lugarSelecionadoId = if (lugaresVisiveis(tab, nav.active)) lugaresUi.selecionadoId else null,
+                    // Só no Mapa ou em Amigos, fora da navegação e da gravação; nas outras abas os pinos ficariam parados (sem novas atualizações).
+                    lugares = if (lugaresVisiveis(tab, nav.active, gravandoRota.isRecording)) lugaresUi.itens else emptyList(),
+                    lugarSelecionadoId = if (lugaresVisiveis(tab, nav.active, gravandoRota.isRecording)) lugaresUi.selecionadoId else null,
                     onLugarClick = lugaresVm::selecionar,
                     onLugarDeselecionar = { lugaresVm.selecionar(null) },
                     onIrAoLugar = { lugar ->

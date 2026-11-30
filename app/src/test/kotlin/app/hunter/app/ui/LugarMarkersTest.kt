@@ -42,14 +42,16 @@ class LugarMarkersTest {
     }
 
     @Test
-    fun `pinos so no mapa ou em amigos e sem navegacao`() {
-        assertTrue(lugaresVisiveis(Tab.Map, navegando = false))
-        assertTrue(lugaresVisiveis(Tab.Friends, navegando = false))
-        assertEquals(false, lugaresVisiveis(Tab.Map, navegando = true))
-        assertEquals(false, lugaresVisiveis(Tab.Friends, navegando = true))
-        assertEquals(false, lugaresVisiveis(Tab.Trips, navegando = false))
-        assertEquals(false, lugaresVisiveis(Tab.Garage, navegando = false))
-        assertEquals(false, lugaresVisiveis(Tab.Pod, navegando = false))
+    fun `pinos so no mapa ou em amigos, sem navegacao nem gravacao`() {
+        assertTrue(lugaresVisiveis(Tab.Map, navegando = false, gravando = false))
+        assertTrue(lugaresVisiveis(Tab.Friends, navegando = false, gravando = false))
+        assertEquals(false, lugaresVisiveis(Tab.Map, navegando = true, gravando = false))
+        assertEquals(false, lugaresVisiveis(Tab.Friends, navegando = true, gravando = false))
+        assertEquals(false, lugaresVisiveis(Tab.Map, navegando = false, gravando = true))
+        assertEquals(false, lugaresVisiveis(Tab.Friends, navegando = false, gravando = true))
+        assertEquals(false, lugaresVisiveis(Tab.Trips, navegando = false, gravando = false))
+        assertEquals(false, lugaresVisiveis(Tab.Garage, navegando = false, gravando = false))
+        assertEquals(false, lugaresVisiveis(Tab.Pod, navegando = false, gravando = false))
     }
 
     @Test
@@ -62,7 +64,7 @@ class LugarMarkersTest {
         assertTrue(v())
         assertEquals(false, v(temLugar = false))
         assertEquals(false, v(ocioso = false))
-        assertEquals(false, v(navegando = true))
+        assertEquals(false, v(navegando = true, gravando = false))
         assertEquals(false, v(previa = true))
         assertEquals(false, v(posto = true))
         assertEquals(false, v(moto = true))

@@ -52,7 +52,7 @@ fun posicoesDosParticipantes(members: List<Member>, aoVivo: Map<String, LiveLoca
         .toList()
 
 /**
- * Sugestões de lugares do rolê aberto: centro (média das posições, com reserva na própria), raio em passos
+ * Sugestões de lugares do rolê aberto: centro (média das posições dos amigos ao vivo e da própria), raio em passos
  * 25 → 50 → 100 km → alcance do rolê, menor orçamento → faixas aceitas.
  *
  * Refaz a busca só quando o centro andou mais de [MOVIMENTO_MIN_KM] do último buscado, ou o menor orçamento ou o alcance mudou;
@@ -86,6 +86,8 @@ class LugaresDoRoleViewModel(
     private var lugares: List<Lugar> = emptyList()
     /** Situação da busca: CARREGANDO, OK, ERRO, OFFLINE ou um dos "sem ..." (VAZIO sai do OK sem itens). */
     private var situacao = EstadoLugares.SEM_ALCANCE
+    /** Varredura interrompida por [pausar]; a próxima [atualizar] ou [tentarNovamente] a refaz. */
+    private var pausado = false
 
     /** Como o outro, com as posições dos participantes vindas de [aoVivo]. */
     fun atualizar(members: List<Member>, plan: RolePlan, propria: Pair<Double, Double>?) =
@@ -102,7 +104,8 @@ class LugaresDoRoleViewModel(
             parar(EstadoLugares.SEM_ORCAMENTO, null)
             return
         }
-        val c = centroDoGrupo(posicoes, propria)
+        // A posição do próprio aparelho entra na média junto com a dos amigos ao vivo (aoVivo só traz amigos: sem duplicar).
+        val c = centroDoGrupo(if (propria != null) posicoes + propria else posicoes, null)
         if (c == null) {
             parar(EstadoLugares.SEM_POSICAO, m)
             return
@@ -111,7 +114,7 @@ class LugaresDoRoleViewModel(
         val antes = alcance
         val mudouAlcance = antes == null || abs(reach - antes) > TOLERANCIA_ALCANCE_KM
         // Depois de ERRO/OFFLINE, com rede de novo, tenta outra vez mesmo sem mudança.
-        val repetir = (situacao == EstadoLugares.ERRO || situacao == EstadoLugares.OFFLINE) && !semRede()
+        val repetir = ((situacao == EstadoLugares.ERRO || situacao == EstadoLugares.OFFLINE) && !semRede()) || pausado
         val refazer = anterior == null || mudouAlcance || m != menor || repetir ||
             distanciaKm(anterior.first, anterior.second, c.first, c.second) > MOVIMENTO_MIN_KM
         if (!refazer) return
@@ -142,6 +145,18 @@ class LugaresDoRoleViewModel(
     /** Rolê fechado (ou ainda sem participantes): cancela a busca e volta ao estado inicial. */
     fun parar() = parar(EstadoLugares.SEM_ALCANCE, null)
 
+    /**
+     * App saiu da tela: cancela a varredura em andamento, mantendo itens parciais e seleção. A próxima [atualizar] (ou
+     * [tentarNovamente]) refaz a busca. Sem varredura em andamento, não faz nada.
+     */
+    fun pausar() {
+        if (job?.isActive != true) return
+        job?.cancel()
+        job = null
+        geracao++
+        pausado = true
+    }
+
     fun filtrar(tipo: TipoLugar?) {
         this.tipo = tipo
         publicar()
@@ -156,6 +171,7 @@ class LugaresDoRoleViewModel(
         val c = centro ?: return
         val r = raio
         job?.cancel()
+        pausado = false
         val minha = ++geracao
         situacao = EstadoLugares.CARREGANDO
         publicar()
@@ -186,6 +202,7 @@ class LugaresDoRoleViewModel(
         job?.cancel()
         geracao++
         job = null
+        pausado = false
         alcance = null
         centro = null
         raio = 0.0

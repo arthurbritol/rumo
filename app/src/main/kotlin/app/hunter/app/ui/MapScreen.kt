@@ -787,19 +787,25 @@ fun MapScreen(
 
         // Cartão do lugar escolhido (pino ou lista): o mesmo cartão da lista, com "Ir até lá" e "Fechar". Some com prévia de rota aberta.
         val lugarEscolhido = lugares.firstOrNull { it.lugar.id == lugarSelecionadoId }
-        if (lugarCardVisivel(
-                temLugar = lugarEscolhido != null, ocioso = el.ocioso, navegando = navigating, previa = preview != null,
-                posto = selectedFuelStation != null, moto = rider != null, proposta = nearbyCardShown,
-                encontro = encounterCardShown, buscando = searching, gravando = rec.isRecording,
-            )
-        ) {
+        val lugarVisivel = lugarCardVisivel(
+            temLugar = lugarEscolhido != null, ocioso = el.ocioso, navegando = navigating, previa = preview != null,
+            posto = selectedFuelStation != null, moto = rider != null, proposta = nearbyCardShown,
+            encontro = encounterCardShown, buscando = searching, gravando = rec.isRecording,
+        )
+        val cartaoLugar: @Composable (Modifier) -> Unit = { m ->
             LugarCard(
                 item = lugarEscolhido!!,
                 selecionado = true,
                 onSelecionar = {},
                 onIr = onIrAoLugar,
                 onFechar = { onLugarDeselecionar() },
-                modifier = Modifier
+                modifier = m,
+            )
+        }
+        // Em paisagem o cartão mora na coluna esquerda (que cobriria este); aqui só no retrato / sem coluna.
+        if (lugarVisivel && !em.colunaLateral) {
+            cartaoLugar(
+                Modifier
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(seguros.only(WindowInsetsSides.Bottom))
                     .padding(start = 12.dp, end = 12.dp, bottom = 96.dp)
@@ -851,6 +857,7 @@ fun MapScreen(
                         cartaoMoto(coluna)
                         cartaoProposta(coluna)
                     }
+                    if (lugarVisivel) cartaoLugar(coluna.fillMaxWidth())
                     if (em.busca) {
                         SearchPill(onClick = { searching = true })
                         if (em.atalhos) {

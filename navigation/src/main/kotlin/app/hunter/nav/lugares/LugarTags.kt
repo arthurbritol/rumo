@@ -8,7 +8,7 @@ import kotlin.math.sqrt
 private val CUISINE_CARA = setOf("steak_house", "sushi", "japanese", "french", "italian_fine")
 private val HISTORIC_OK = setOf("castle", "monument", "ruins", "fort", "archaeological_site", "church", "building")
 private val PASSEIO_BARATO = setOf("viewpoint", "picnic_site", "attraction", "artwork")
-private val PASSEIO_MEDIO = setOf("museum", "gallery", "zoo", "aquarium")
+private val PASSEIO_MEDIO = setOf("museum", "gallery", "aquarium")
 private val LEISURE_BARATO = setOf("park", "garden", "nature_reserve", "beach_resort")
 
 private fun precoAlto(tags: Map<String, String>): Boolean {
@@ -26,15 +26,16 @@ fun classificar(tags: Map<String, String>): Pair<TipoLugar, FaixaPreco>? {
     val natural = tags["natural"]?.trim()
     val semTaxa = tags["fee"]?.trim()?.lowercase() == "no"
     return when {
-        amenity == "fast_food" -> TipoLugar.COMIDA to FaixaPreco.BARATO
+        amenity == "fast_food" || amenity == "ice_cream" || amenity == "food_court" -> TipoLugar.COMIDA to FaixaPreco.BARATO
         amenity == "cafe" -> TipoLugar.COMIDA to FaixaPreco.BARATO
         amenity == "restaurant" -> {
             val cozinhas = tags["cuisine"]?.split(';')?.map { it.trim() }.orEmpty()
             val caro = cozinhas.any { it in CUISINE_CARA } || precoAlto(tags)
             TipoLugar.COMIDA to if (caro) FaixaPreco.CARO else FaixaPreco.MEDIO
         }
+        amenity == "biergarten" -> TipoLugar.BEBIDA to FaixaPreco.MEDIO
         amenity == "bar" || amenity == "pub" -> TipoLugar.BEBIDA to FaixaPreco.MEDIO
-        tourism == "theme_park" -> TipoLugar.PASSEIO to FaixaPreco.CARO
+        tourism == "theme_park" || tourism == "zoo" -> TipoLugar.PASSEIO to FaixaPreco.CARO
         tourism in PASSEIO_BARATO -> TipoLugar.PASSEIO to FaixaPreco.BARATO
         tourism in PASSEIO_MEDIO -> TipoLugar.PASSEIO to if (semTaxa) FaixaPreco.BARATO else FaixaPreco.MEDIO
         natural == "waterfall" || natural == "peak" -> TipoLugar.PASSEIO to FaixaPreco.BARATO
