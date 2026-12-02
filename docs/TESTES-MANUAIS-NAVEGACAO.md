@@ -99,3 +99,14 @@ Para comparar "antes", instale a versão anterior ao pacote e cronometre à mão
 - [ ] **Sem posição conhecida** (app recém-aberto, GPS frio): Iniciar mostra primeiro progresso só quando o serviço publicar (a linha diz "servico"); com posição de rede, deve ser bem mais rápido que só com GPS.
 - [ ] **Ponto de rede não aparece na viagem gravada**: grave uma viagem navegando, saindo de um local fechado ou com GPS frio (para a rede entrar primeiro). Ao abrir a viagem, o traçado, a distância e o ponto inicial vêm só do GPS: nenhum ponto isolado com precisão ruim (centenas de metros) no começo do traçado. Compare com uma viagem gravada sem navegação.
 - [ ] **Ordem**: ao iniciar a gravação com navegação ativa, a instrução da curva e os avisos de radar continuam fluindo sem atraso perceptível enquanto a gravação salva pontos.
+
+## 8. Limite de velocidade da via
+
+Atenção: o limite vem do OpenStreetMap via Valhalla e pode divergir da placa real (dado ausente, desatualizado ou de via vizinha). O selo é um auxílio, não a fonte oficial.
+
+- [ ] **Limites ao longo do trajeto**: escolha uma rota que você conhece, com placas de limite, e inicie a navegação. Ao passar por cada placa, confira se o selo mostra o mesmo limite (anote divergências).
+- [ ] **Selo some onde desconhecido**: em trechos sem limite no mapa (ruas locais sem dado) o selo não aparece, em vez de mostrar valor errado.
+- [ ] **Vermelho acima do limite + 5**: em trecho com limite, passe de limite + 5 km/h (ex.: 60 -> acima de 65): o selo fica vermelho; abaixo disso volta ao normal. Não há aviso por voz.
+- [ ] **Recálculo de rota**: saia da rota de propósito para forçar o recálculo (ou troque de rota): o selo passa a refletir os limites da nova rota, sem mostrar limites da antiga.
+- [ ] **Sem internet / servidor lento**: ative o modo avião (ou rede muito fraca) antes de iniciar: a navegação segue normal (instruções, progresso, avisos), apenas sem selo; sem mensagem de erro.
+- [ ] **Paisagem**: gire o celular durante a navegação: o selo continua visível, sem sobrepor manobra, velocidade ou botões, nos dois layouts.

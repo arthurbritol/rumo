@@ -372,12 +372,22 @@ Plano em `docs/superpowers/plans/2026-12-02-pacote-de-desempenho-da-navegacao.md
 - **Descarte por idade**: ponto `apenasNavegacao` (rede/última posição conhecida) com mais de 10 s (`elapsedRealtimeNanos` vs. relógio do aparelho; sem o campo, idade desconhecida = descarta) é descartado em `RoteadorDePontos` antes de navegação, avisos e gravação; pontos de GPS normais nunca são descartados por idade.
 - **Medição**: logs `Log.d` com a tag `RumoMed` (só tempos em ms, sem posição) no app: "iniciar navegacao -> primeiro progresso", "pedido de rota -> principal" e "-> alternativas". Os módulos puros não usam `android.util.Log`. Roteiro em `docs/TESTES-MANUAIS-NAVEGACAO.md` (seção 7).
 
+## Limite de velocidade da via
+
+Plano em `docs/superpowers/plans/2026-12-02-limite-de-velocidade-da-via.md`.
+
+- **Fluxo**: a cada nova rota com a navegação ativa (mudança de `routeVersion`), o `BuscaDeLimites` (no `TrackingService`) chama `ValhallaClient.limites`, que consulta o `/trace_attributes` do Valhalla com a geometria da rota e devolve `LimitesDaRota` (intervalos em metros ao longo da rota com o `speed_limit` de cada via). O resultado vai para `NavStatus.limites` e a `MapScreen` mostra o selo `LimiteSelo`, vermelho quando a velocidade passa do limite + 5 km/h. Sem aviso por voz nesta versão.
+- **Fatias**: a geometria é dividida em fatias de até 1000 pontos (`PONTOS_POR_FATIA`), cada uma repetindo o último ponto da anterior; os índices das arestas de cada fatia são deslocados e convertidos em metros pela distância acumulada da rota.
+- **Falha silenciosa**: fatia que falha (rede, servidor, forma inválida) deixa aquele trecho sem limite; se nenhuma fatia responde o resultado é nulo. Erros nunca derrubam a navegação nem mostram aviso; só o cancelamento é propagado. Limite ausente ou 0 é "desconhecido" e o selo some.
+- **Versão da rota**: o resultado é publicado com a `routeVersion` da rota que o originou e `NavStatus.setLimites` descarta versão velha; uma nova rota (recálculo) cancela a busca anterior e dispara outra, então o selo nunca mostra limites de uma rota antiga.
+- **Fonte**: o limite vem do OpenStreetMap via Valhalla e pode divergir da placa real (veja o roteiro em `docs/TESTES-MANUAIS-NAVEGACAO.md`, seção 8).
+
 ## Serviços externos
 
 | Serviço | Uso |
 |---|---|
 | OpenFreeMap | Tiles vetoriais e estilos (claro e escuro) |
-| Valhalla (valhalla1.openstreetmap.de) | Rotas para moto, com alternativas e paradas |
+| Valhalla (valhalla1.openstreetmap.de) | Rotas para moto, com alternativas e paradas; limites de velocidade da via (`/trace_attributes`) |
 | Photon (photon.komoot.io) | Busca de endereços e lugares |
 | Overpass | Lugares do rolê (comida, bebida e passeios; só o retângulo do quadrado de 0,1°), postos de combustível (`amenity=fuel`) sob demanda e radares, lombadas e travessias de trem (cache por quadrado de 0,1°, 30 dias) |
 | Cloudflare Workers + Durable Objects (plano gratuito), `workers/overpass-proxy` | Proxy do Overpass: guarda por quadrado as respostas de perigos e lugares; o app cai nos servidores públicos se ele falhar |
