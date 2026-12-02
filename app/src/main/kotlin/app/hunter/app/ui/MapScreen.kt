@@ -1409,12 +1409,11 @@ private fun PerigoCard(a: app.hunter.nav.perigos.AlertaPerigo, modifier: Modifie
             Column {
                 Text(fmtDist(a.distanciaM.toDouble()), fontSize = 26.sp, fontWeight = FontWeight.Black, maxLines = 1, color = if (acima) Bad else MaterialTheme.colorScheme.onSurface)
                 Text(a.perigo.tipo.nome, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                a.limiteKmh?.let {
-                    val rotulo = if (a.perigo.tipo == app.hunter.nav.perigos.Perigo.RADAR_DE_TRECHO) "Média" else "Limite"
+                app.hunter.nav.perigos.textoLimiteDoRadar(a)?.let { limite ->
                     Text(
-                        if (acima) "$rotulo $it km/h · acima" else "$rotulo $it km/h",
-                        style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = if (acima) Bad else MaterialTheme.colorScheme.onSurfaceVariant,
+                        if (acima) "$limite · acima" else limite,
+                        fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = if (acima) Bad else MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
@@ -1449,4 +1448,3 @@ private fun NavBarCompact(vm: HunterViewModel, onStop: () -> Unit, modifier: Mod
     }
     ConfirmStopDialog(confirm, onConfirm = { confirm = false; onStop() }, onDismiss = { confirm = false })
 }
-

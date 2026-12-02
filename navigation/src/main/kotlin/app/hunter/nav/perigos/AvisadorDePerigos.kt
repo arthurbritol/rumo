@@ -14,6 +14,16 @@ data class AlertaPerigo(
     val acimaDoLimite: Boolean,
 )
 
+/**
+ * Linha de limite do cartão: "Limite 60 km/h", "Média de 60 km/h" (radar de trecho), "Limite desconhecido" (radar de velocidade
+ * sem limite) e nulo para câmera de semáforo, lombada e demais perigos.
+ */
+fun textoLimiteDoRadar(a: AlertaPerigo): String? {
+    if (!a.perigo.tipo.ehRadarDeVelocidade()) return null
+    val limite = a.limiteKmh?.takeIf { it > 0 } ?: return "Limite desconhecido"
+    return if (a.perigo.tipo == Perigo.RADAR_DE_TRECHO) "Média de $limite km/h" else "Limite $limite km/h"
+}
+
 data class ResultadoAviso(val alerta: AlertaPerigo?, val falas: List<String>)
 
 /**
