@@ -401,6 +401,11 @@ fun HunterMap(
     }
     LaunchedEffect(style, perigos) {
         val src = style?.getSourceAs<GeoJsonSource>(SRC_PERIGOS) ?: return@LaunchedEffect
+        // Placas com o limite do radar: uma imagem por (tipo, limite), registrada só quando ainda não existe.
+        perigos.mapNotNullTo(HashSet()) { p -> app.hunter.nav.perigos.rotuloVelocidadeDoRadar(p)?.let { p.tipo to it } }.forEach { (tipo, rotulo) ->
+            val id = perigoIconId(tipo, rotulo)
+            if (style?.getImage(id) == null) style?.addImage(id, perigoLimiteBitmap(rotulo, (30 * density).toInt()))
+        }
         // Monta os pontos fora da thread principal; só o setGeoJson volta a ela (a lista já vem filtrada por raio e com teto).
         val fc = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { perigosFeatures(perigos) }
         src.setGeoJson(fc)
@@ -699,7 +704,7 @@ private fun trailFeatures(points: List<TrackPoint>?): FeatureCollection {
 /** Um ponto por perigo, só com o id da imagem do tipo: sem texto (não depende de fonte) e sem dado de pessoa. */
 private fun perigosFeatures(perigos: List<app.hunter.nav.perigos.PerigoPonto>): FeatureCollection =
     FeatureCollection.fromFeatures(perigos.map { p ->
-        Feature.fromGeometry(Point.fromLngLat(p.lon, p.lat)).also { it.addStringProperty("icon", perigoIconId(p.tipo)) }
+        Feature.fromGeometry(Point.fromLngLat(p.lon, p.lat)).also { it.addStringProperty("icon", perigoIconId(p.tipo, app.hunter.nav.perigos.rotuloVelocidadeDoRadar(p))) }
     })
 
 /** Tamanho do pino: o escolhido (mesmo `id` do cartão da lista) fica maior; os demais, 1x. */

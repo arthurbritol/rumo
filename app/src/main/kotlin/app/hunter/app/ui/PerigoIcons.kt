@@ -10,7 +10,26 @@ import app.hunter.nav.perigos.Perigo
 /** Id da imagem do tipo no estilo do mapa (um por tipo, não por ponto). */
 fun perigoIconId(tipo: Perigo): String = "perigo-" + tipo.name.lowercase()
 
-private const val VERMELHO = 0xFFD32F2F.toInt()
+/** Id da imagem do radar com o limite desenhado (uma por tipo e limite; limites distintos são poucos). */
+fun perigoIconId(tipo: Perigo, rotulo: String?): String = if (rotulo == null) perigoIconId(tipo) else perigoIconId(tipo) + "-" + rotulo
+
+/** Placa de velocidade: disco branco de aro vermelho com o [rotulo] em negrito (legível em tema claro e escuro, sem depender de fonte do estilo). */
+fun perigoLimiteBitmap(rotulo: String, sizePx: Int): Bitmap {
+    val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val c = Canvas(bmp)
+    val s = sizePx.toFloat()
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    disco(c, p, s, BRANCO, VERMELHO)
+    p.style = Paint.Style.FILL; p.color = ESCURO
+    p.typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+    p.textAlign = Paint.Align.CENTER
+    p.textSize = s * if (rotulo.length >= 3) 0.34f else 0.46f
+    val y = s / 2 - (p.descent() + p.ascent()) / 2
+    c.drawText(rotulo, s / 2, y, p)
+    return bmp
+}
+
+private const val VERMELHO =0xFFD32F2F.toInt()
 private const val AMARELO = 0xFFFFC107.toInt()
 private const val ESCURO = 0xFF1B2230.toInt()
 private const val BRANCO = 0xFFFFFFFF.toInt()

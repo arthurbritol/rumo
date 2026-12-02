@@ -74,6 +74,13 @@ data class PerigoPonto(
     val latLon get() = LatLon(lat, lon)
 }
 
+/** Só radar de velocidade (RADAR e RADAR_DE_TRECHO) tem limite que faz sentido mostrar; câmera de semáforo, lombada etc. nunca. */
+fun Perigo.ehRadarDeVelocidade(): Boolean = this == Perigo.RADAR || this == Perigo.RADAR_DE_TRECHO
+
+/** Número que o pino do radar mostra ("60"); nulo se não é radar de velocidade ou o limite é desconhecido/inválido. */
+fun rotuloVelocidadeDoRadar(p: PerigoPonto): String? =
+    p.limiteKmh?.takeIf { p.tipo.ehRadarDeVelocidade() && it > 0 }?.toString()
+
 /** Texto de distância falado: "300 metros", "1,2 quilômetros" (arredonda de 50 em 50 m). */
 fun distanciaFalada(m: Double): String =
     if (m < 1000) "${((m / 50).roundToInt() * 50).coerceAtLeast(50)} metros"
