@@ -1,14 +1,17 @@
 package app.hunter.nav
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.doubleOrNull
 
 /**
  * Rotas com o Valhalla (OpenStreetMap), custo `motorcycle` (moto) ou `auto` (carro). O servidor público
@@ -28,8 +31,73 @@ class ValhallaClient(
         return parse(text, profile)
     }
 
+    /**
+     * Limites de velocidade da via ao longo de [route] (Valhalla `/trace_attributes`, em fatias de até
+     * [PONTOS_POR_FATIA] pontos, cada uma repetindo o último ponto da anterior). Fatia que falha (rede, servidor, forma
+     * que não casa com o grafo) fica desconhecida sem afetar as outras. Nunca lança por falha (só repassa o
+     * cancelamento); null se nenhuma fatia respondeu.
+     */
+    suspend fun limites(route: Route, tipo: TipoDeRota): LimitesDaRota? {
+        val cum = route.cumulativeM
+        val fatias = fatiar(route.shape.size)
+        val intervalos = ArrayList<Intervalo>()
+        var algumaOk = false
+        for (f in fatias) {
+            val parte = try {
+                val body = buildLimitesRequest(route.shape.subList(f.first, f.last + 1), tipo)
+                parseLimites(http.postJson("$baseUrl/trace_attributes", body), f.first, cum).also { algumaOk = true }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                listOf(Intervalo(cum[f.first], cum[f.last], null))
+            }
+            intervalos += parte
+        }
+        return if (algumaOk) LimitesDaRota(intervalos) else null
+    }
+
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
+
+        /** Máximo de pontos da geometria por pedido de limites. */
+        const val PONTOS_POR_FATIA = 1000
+
+        /** Faixas de índices (inclusivas) que cobrem [total] pontos; cada uma começa no último índice da anterior. */
+        fun fatiar(total: Int, max: Int = PONTOS_POR_FATIA): List<IntRange> {
+            if (total < 2) return emptyList()
+            val out = ArrayList<IntRange>()
+            var ini = 0
+            while (ini < total - 1) {
+                val fim = minOf(ini + max - 1, total - 1)
+                out += ini..fim
+                ini = fim
+            }
+            return out
+        }
+
+        fun buildLimitesRequest(pontos: List<LatLon>, tipo: TipoDeRota): String {
+            val costing = if (tipo == TipoDeRota.CARRO) "auto" else "motorcycle"
+            return """{"encoded_polyline":"${Polyline.encode(pontos, 6).replace("\\", "\\\\")}","costing":"$costing",""" +
+                """"shape_match":"edge_walk","filters":{"attributes":["edge.speed_limit","edge.begin_shape_index","edge.end_shape_index"],"action":"include"}}"""
+        }
+
+        /**
+         * Lê a resposta do `/trace_attributes` de uma fatia que começa no ponto [offsetIndice] da rota: os índices das
+         * arestas são da fatia, então são deslocados e convertidos em metros por [cum]. speed_limit ausente/0 = null.
+         */
+        fun parseLimites(texto: String, offsetIndice: Int, cum: DoubleArray): List<Intervalo> {
+            val edges = json.parseToJsonElement(texto).jsonObject["edges"] as? JsonArray ?: return emptyList()
+            val out = ArrayList<Intervalo>()
+            for (el in edges) {
+                val e = el as? JsonObject ?: continue
+                val ini = (e["begin_shape_index"]?.jsonPrimitive?.intOrNull ?: continue) + offsetIndice
+                val fim = (e["end_shape_index"]?.jsonPrimitive?.intOrNull ?: continue) + offsetIndice
+                if (ini < 0 || fim >= cum.size || fim <= ini) continue
+                val kmh = e["speed_limit"]?.jsonPrimitive?.doubleOrNull?.toInt()?.takeIf { it > 0 }
+                out += Intervalo(cum[ini], cum[fim], kmh)
+            }
+            return out
+        }
 
         fun buildRequest(from: LatLon, to: LatLon, profile: RouteProfile, alternates: Int = 0, via: List<LatLon> = emptyList(), tipo: TipoDeRota = TipoDeRota.MOTO): String {
             val stops = listOf(from) + via + to
