@@ -736,7 +736,7 @@ fun MapScreen(
                     Modifier
                         .align(Alignment.BottomStart)
                         .windowInsetsPadding(seguros.only(WindowInsetsSides.Start + WindowInsetsSides.Bottom))
-                        .padding(start = 16.dp, bottom = (if (landscape) 92.dp else controlsBottom) + (if (acimaDoPerigo) 88.dp else 0.dp)),
+                        .padding(start = 16.dp, bottom = (if (landscape) 92.dp else controlsBottom) + (if (acimaDoPerigo) (if (alerta?.acimaDoLimite == true) 106.dp else 88.dp) else 0.dp)),
                 )
             }
         }
@@ -1391,7 +1391,7 @@ private fun NavBannerCompact(vm: HunterViewModel, modifier: Modifier) {
 }
 
 /**
- * Cartão compacto do próximo perigo: ícone, distância, nome e (radar) limite. Largura limitada (~210 dp) para caber ao lado dos
+ * Cartão compacto do próximo perigo: ícone, distância, nome e (radar) limite. Largura limitada (~230 dp) para caber ao lado dos
  * botões da direita mesmo em telas estreitas; vermelho quando o radar tem limite e a velocidade está acima.
  */
 @Composable
@@ -1399,7 +1399,7 @@ private fun PerigoCard(a: app.hunter.nav.perigos.AlertaPerigo, modifier: Modifie
     val density = LocalDensity.current.density
     val icone = remember(a.perigo.tipo, density) { perigoBitmap(a.perigo.tipo, (48 * density).toInt()).asImageBitmap() }
     val acima = a.acimaDoLimite
-    NavSurface(modifier.widthIn(max = 210.dp)) {
+    NavSurface(modifier.widthIn(max = 230.dp)) {
         Row(
             Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1411,10 +1411,11 @@ private fun PerigoCard(a: app.hunter.nav.perigos.AlertaPerigo, modifier: Modifie
                 Text(a.perigo.tipo.nome, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 app.hunter.nav.perigos.textoLimiteDoRadar(a)?.let { limite ->
                     Text(
-                        if (acima) "$limite · acima" else limite,
-                        fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        limite,
+                        fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2,
                         color = if (acima) Bad else MaterialTheme.colorScheme.onSurface,
                     )
+                    if (acima) Text("Acima do limite", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, color = Bad)
                 }
             }
         }

@@ -29,7 +29,7 @@ fun perigoLimiteBitmap(rotulo: String, sizePx: Int): Bitmap {
     return bmp
 }
 
-private const val VERMELHO =0xFFD32F2F.toInt()
+private const val VERMELHO = 0xFFD32F2F.toInt()
 private const val AMARELO = 0xFFFFC107.toInt()
 private const val ESCURO = 0xFF1B2230.toInt()
 private const val BRANCO = 0xFFFFFFFF.toInt()
