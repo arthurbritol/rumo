@@ -716,11 +716,13 @@ class HunterViewModel(app: Application) : AndroidViewModel(app) {
             }
             try {
                 val origem = LatLon(from.latitude, from.longitude)
+                val t0 = android.os.SystemClock.elapsedRealtime()
                 carregarRotasEmDuasEtapas(
                     pedir = { alt ->
                         NavServices.router.route(origem, p.place.latLon, p.profile, alternates = alt, via = listOfNotNull(p.via?.latLon), tipo = p.tipo)
                     },
                     publicarPrincipal = { routes ->
+                        android.util.Log.d("RumoMed", "pedido de rota -> principal: ${android.os.SystemClock.elapsedRealtime() - t0} ms (${routes.size} rota)")
                         _preview.update { cur ->
                             if (cur == null || cur.place != p.place || cur.profile != p.profile || cur.via != p.via) cur
                             else cur.copy(routes = routes, selected = 0, loading = false, error = if (routes.isEmpty()) "Nenhuma rota encontrada." else null)
@@ -732,7 +734,10 @@ class HunterViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         refreshFuelAdvice()
                     },
-                    anexar = { principal, alternativas -> _preview.update { it.comAlternativas(p, principal, alternativas) } },
+                    anexar = { principal, alternativas ->
+                        android.util.Log.d("RumoMed", "pedido de rota -> alternativas: ${android.os.SystemClock.elapsedRealtime() - t0} ms (${alternativas.size} alternativas)")
+                        _preview.update { it.comAlternativas(p, principal, alternativas) }
+                    },
                     comAlternativas = p.via == null,
                 )
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -752,10 +757,18 @@ class HunterViewModel(app: Application) : AndroidViewModel(app) {
     fun commitNavigation(): Boolean {
         val p = _preview.value ?: return false
         val route = p.route ?: return false
+        val t0 = android.os.SystemClock.elapsedRealtime()
         viewModelScope.launch { rememberPlace(p.place) }
         NavStatus.start(route, p.place, via = listOfNotNull(p.via?.latLon), tipo = p.tipo)
         // Posição conhecida: já publica o primeiro progresso (o serviço só entra depois e a tela ficaria vazia).
         _live.value?.let { l -> app.hunter.nav.progressoInicial(route, LatLon(l.latitude, l.longitude), l.accuracyM)?.let(NavStatus::setProgress) }
+        // Medição (depuração, sem dados pessoais): iniciar navegação → primeiro progresso, publicado aqui ou pelo serviço.
+        val inicial = NavStatus.state.value.progress != null
+        viewModelScope.launch {
+            kotlinx.coroutines.withTimeoutOrNull(60_000) { NavStatus.state.first { it.progress != null || !it.active } }
+            val ms = android.os.SystemClock.elapsedRealtime() - t0
+            android.util.Log.d("RumoMed", "iniciar navegacao -> primeiro progresso: $ms ms (${if (inicial) "progresso inicial" else "servico"})")
+        }
         if (PerigoStatus.categorias.value.isNotEmpty()) app.hunter.app.perigos.PardalGraph.gatilho?.aoRota(route)
         adviceJob?.cancel()
         _preview.value = null

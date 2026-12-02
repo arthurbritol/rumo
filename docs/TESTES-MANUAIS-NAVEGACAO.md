@@ -81,3 +81,21 @@ Perfil > Avisos na estrada > "Dados de radares". Use um aparelho com Wi-Fi e, pa
 - [ ] **Estado desatualizado**: um estado baixado há mais de 14 dias aparece como "desatualizado" e os avisos usam o Overpass nele até atualizar.
 - [ ] **Pontos de atenção**: a categoria "Pontos de atenção" vem desligada por padrão; ligando, curvas, cruzamentos, escolas etc. do Pardal aparecem no mapa e avisam; desligando, somem.
 - [ ] **Atribuição**: o texto de licença aparece na seção e os botões "Pardal" e "OpenStreetMap (ODbL)" abrem o navegador.
+
+## 7. Desempenho da navegação (cronometrar antes e depois)
+
+Os tempos saem no logcat com a tag `RumoMed` (só milissegundos, sem posição). Com o aparelho no USB:
+
+```
+adb logcat -c
+adb logcat -s RumoMed
+```
+
+Para comparar "antes", instale a versão anterior ao pacote e cronometre à mão (o log só existe na nova); para "depois", leia as linhas abaixo. Repita cada cenário 3 vezes e anote a mediana.
+
+- [ ] **Internet boa**: escolha um destino, toque em Rotas e depois em Iniciar. Anote `pedido de rota -> principal` (a rota principal aparece sozinha, antes das alternativas), `pedido de rota -> alternativas` (maior que o anterior; as alternativas surgem depois) e `iniciar navegacao -> primeiro progresso` (deve ser de poucos ms, com "progresso inicial", sem esperar o serviço).
+- [ ] **Internet ruim** (modo 2G/limitado, ou Wi-Fi com sinal fraco): repita. A rota principal deve aparecer antes das alternativas; se a rede cair, o pedido tenta de novo (leitura de 15 s, 2 tentativas) e depois mostra "O servidor de rotas não respondeu", sem travar para sempre. Falha só das alternativas não mostra erro e a principal permanece.
+- [ ] **Sem internet**: "Sem internet para calcular a rota." aparece; nenhuma linha de alternativas.
+- [ ] **Sem posição conhecida** (app recém-aberto, GPS frio): Iniciar mostra primeiro progresso só quando o serviço publicar (a linha diz "servico"); com posição de rede, deve ser bem mais rápido que só com GPS.
+- [ ] **Ponto de rede não aparece na viagem gravada**: grave uma viagem navegando, saindo de um local fechado ou com GPS frio (para a rede entrar primeiro). Ao abrir a viagem, o traçado, a distância e o ponto inicial vêm só do GPS: nenhum ponto isolado com precisão ruim (centenas de metros) no começo do traçado. Compare com uma viagem gravada sem navegação.
+- [ ] **Ordem**: ao iniciar a gravação com navegação ativa, a instrução da curva e os avisos de radar continuam fluindo sem atraso perceptível enquanto a gravação salva pontos.

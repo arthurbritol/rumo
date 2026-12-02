@@ -360,6 +360,17 @@ Cloudflare Worker em `workers/overpass-proxy`, publicado pelo workflow `deploy-o
   `CLOUDFLARE_ACCOUNT_ID`), criar a variável `OVERPASS_PROXY_URL` e gerar uma release. Sem isso o app usa os servidores
   públicos direto.
 
+## Desempenho da navegação
+
+Plano em `docs/superpowers/plans/2026-12-02-pacote-de-desempenho-da-navegacao.md`.
+
+- **Progresso inicial**: ao confirmar a rota, `HunterViewModel.commitNavigation` calcula `progressoInicial` (função pura em `navigation`, `ProgressoInicial.kt`) com a última posição conhecida e já publica o primeiro progresso em `NavStatus`; a tela não fica vazia até o serviço entrar. Sem posição ou com rota inválida, nada é publicado e vale o primeiro ponto do serviço.
+- **Ordem no serviço**: o laço do `TrackingService` entrega cada ponto por `RoteadorDePontos` na ordem navegação, avisos e só então gravação (banco), para que a gravação lenta não atrase a instrução na tela.
+- **Fonte de rede só para navegar**: durante a navegação o `LocationSource` também aceita a posição de rede e a última posição conhecida (primeiro fix mais rápido, e quando o GPS fica mudo). Esses pontos saem com `TrackPoint.apenasNavegacao = true` e o roteador nunca os grava: a viagem gravada continua só com GPS.
+- **Rota em duas etapas**: `carregarRotasEmDuasEtapas` (`PreviaDeRotas.kt`) pede primeiro só a rota principal (0 alternativas) e a publica; depois pede 2 alternativas em segundo plano e as anexa. Falha das alternativas é silenciosa (fica só a principal); com parada intermediária (`via`) não há alternativas.
+- **Limites do Http de rotas**: `NavServices.router` usa leitura de 15 s e 2 tentativas (antes 25 s e 1), para falhar mais cedo e tentar de novo em vez de esperar uma conexão presa.
+- **Medição**: logs `Log.d` com a tag `RumoMed` (só tempos em ms, sem posição) no app: "iniciar navegacao -> primeiro progresso", "pedido de rota -> principal" e "-> alternativas". Os módulos puros não usam `android.util.Log`. Roteiro em `docs/TESTES-MANUAIS-NAVEGACAO.md` (seção 7).
+
 ## Serviços externos
 
 | Serviço | Uso |
