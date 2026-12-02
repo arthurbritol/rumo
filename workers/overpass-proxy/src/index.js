@@ -46,9 +46,9 @@ function respostaValida(corpo) {
 
 /**
  * `armazem`: { ler(chave) -> {guardadoEm, corpo}|null, gravar(chave, {guardadoEm, corpo}) } ou função (env) -> armazem.
- * `tempoEspelhoMs` / `tempoTotalMs`: tempos por espelho e total (padrão 8 s e 22 s).
+ * `tempoEspelhoMs` / `tempoTotalMs`: tempos por espelho e total (padrão 14 s e 22 s).
  */
-export function criarWorker({ fetchFn, armazem, agora, tempoEspelhoMs = 8_000, tempoTotalMs = 22_000 }) {
+export function criarWorker({ fetchFn, armazem, agora, tempoEspelhoMs = 14_000, tempoTotalMs = 22_000 }) {
   // Espelho -> instante até o qual fica de lado (memória do isolado; some quando ele é reciclado).
   const pausados = new Map();
 

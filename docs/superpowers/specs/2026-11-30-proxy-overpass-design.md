@@ -65,7 +65,7 @@ Ordem: 1 → 2 → (publicar Worker, dono cria a variável) → 3 → 4.
 
 - **Cópia antiga**: o app ignora `x-rumo-origem` (o cabeçalho existe só para depuração e testes do Worker) e trata qualquer 200 válido do proxy como bom, gravando no cache local com a hora atual. Pior caso: um perigo com até 30 dias (a validade que o cache local já tem hoje); aceito porque a alternativa é erro.
 - **Consultas iguais às do app**: as duas consultas do app são função pura do quadrado (`TileId`, retângulo com `%.4f`, `Locale.ROOT`); o Worker as replica caractere a caractere e um teste do Worker compara com as strings esperadas (copiadas de `PerigoOverpass.consulta` e `LugarOverpass.consulta`).
-- **Tempos**: o `Http` do app usa conexão 6 s e leitura 25 s com 1 tentativa; o Worker limita cada espelho a ~8 s e o total a ~22 s (3 espelhos), para o proxy responder antes do app desistir.
+- **Tempos**: o `Http` do app usa conexão 6 s e leitura 25 s com 1 tentativa; o Worker limita cada espelho a ~14 s e o total a ~22 s (3 espelhos), para o proxy responder antes do app desistir.
 - **Brasil**: reaproveitar exatamente `BRAZIL` do `traffic-proxy` (já tem folga nas fronteiras), aplicado ao quadrado.
 - **Janelas**: espelho que falhou fica de lado 10 min dentro do isolado do Worker (como no app); no app, o proxy que falhou fica de lado 5 min (relógio injetável nos testes) e as buscas vão direto aos espelhos nesse período.
 
