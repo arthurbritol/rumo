@@ -19,6 +19,8 @@ data class NavUiState(
     val routeVersion: Int = 0,
     /** Tipo de rota (moto/carro) com que a navegação começou: o recálculo usa o mesmo, mesmo que o veículo ativo mude. */
     val tipo: TipoDeRota = TipoDeRota.MOTO,
+    /** Limites de velocidade da via ao longo da rota atual; null até chegarem (ou se a busca falhar). */
+    val limites: LimitesDaRota? = null,
 )
 
 object NavStatus {
@@ -35,11 +37,16 @@ object NavStatus {
     }
 
     fun setRoute(route: Route) = _state.update {
-        it.copy(route = route, rerouting = false, routeVersion = it.routeVersion + 1)
+        it.copy(route = route, rerouting = false, routeVersion = it.routeVersion + 1, limites = null)
     }
 
     fun setProgress(p: NavProgress) = _state.update { if (it.active) it.copy(progress = p, arrived = p.arrived) else it }
     fun setRerouting(v: Boolean) = _state.update { if (it.active) it.copy(rerouting = v) else it }
+    /** Publica os limites da rota de [version]; descarta se a rota já mudou ou a navegação não está ativa. */
+    fun setLimites(version: Int, limites: LimitesDaRota?) = _state.update {
+        if (it.active && it.routeVersion == version) it.copy(limites = limites) else it
+    }
+
     fun stop() = _state.update { NavUiState(routeVersion = it.routeVersion + 1) }
 }
 

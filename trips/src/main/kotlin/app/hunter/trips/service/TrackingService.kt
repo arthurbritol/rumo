@@ -15,6 +15,7 @@ import android.speech.tts.TextToSpeech
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import app.hunter.nav.BuscaDeLimites
 import app.hunter.nav.NavServices
 import app.hunter.nav.NavSession
 import app.hunter.nav.NavStatus
@@ -51,6 +52,7 @@ class TrackingService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
+    private var buscaDeLimites: Job? = null
     private var lastNotifiedMs = 0L
 
     private var tts: TextToSpeech? = null
@@ -119,6 +121,9 @@ class TrackingService : Service() {
         // Avisos de radar/lombada: ~1 Hz, no mesmo fluxo de posição (sem outro listener de GPS).
         val perigos = PerigoMonitor(PerigoStatus.repositorio)
         val source = locationSourceFactory(this, NavStatus.state.value.active)
+
+        buscaDeLimites?.cancel()
+        buscaDeLimites = BuscaDeLimites(scope) { route, tipo -> NavServices.router.limites(route, tipo) }.iniciar()
 
         job = scope.launch {
             try {
