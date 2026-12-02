@@ -368,7 +368,8 @@ Plano em `docs/superpowers/plans/2026-12-02-pacote-de-desempenho-da-navegacao.md
 - **Ordem no serviço**: o laço do `TrackingService` entrega cada ponto por `RoteadorDePontos` na ordem navegação, avisos e só então gravação (banco), para que a gravação lenta não atrase a instrução na tela.
 - **Fonte de rede só para navegar**: durante a navegação o `LocationSource` também aceita a posição de rede e a última posição conhecida (primeiro fix mais rápido, e quando o GPS fica mudo). Esses pontos saem com `TrackPoint.apenasNavegacao = true` e o roteador nunca os grava: a viagem gravada continua só com GPS.
 - **Rota em duas etapas**: `carregarRotasEmDuasEtapas` (`PreviaDeRotas.kt`) pede primeiro só a rota principal (0 alternativas) e a publica; depois pede 2 alternativas em segundo plano e as anexa. Falha das alternativas é silenciosa (fica só a principal); com parada intermediária (`via`) não há alternativas.
-- **Limites do Http de rotas**: `NavServices.router` usa leitura de 15 s e 2 tentativas (antes 25 s e 1), para falhar mais cedo e tentar de novo em vez de esperar uma conexão presa.
+- **Limites do Http de rotas**: `NavServices.router` usa leitura de 15 s e 2 tentativas (antes: leitura 25 s e 3 tentativas), reduzindo o tempo e o número de tentativas para não esperar uma conexão presa por muito tempo.
+- **Descarte por idade**: ponto `apenasNavegacao` (rede/última posição conhecida) com mais de 10 s (`elapsedRealtimeNanos` vs. relógio do aparelho; sem o campo, idade desconhecida = descarta) é descartado em `RoteadorDePontos` antes de navegação, avisos e gravação; pontos de GPS normais nunca são descartados por idade.
 - **Medição**: logs `Log.d` com a tag `RumoMed` (só tempos em ms, sem posição) no app: "iniciar navegacao -> primeiro progresso", "pedido de rota -> principal" e "-> alternativas". Os módulos puros não usam `android.util.Log`. Roteiro em `docs/TESTES-MANUAIS-NAVEGACAO.md` (seção 7).
 
 ## Serviços externos

@@ -757,6 +757,8 @@ class HunterViewModel(app: Application) : AndroidViewModel(app) {
     fun commitNavigation(): Boolean {
         val p = _preview.value ?: return false
         val route = p.route ?: return false
+        // O pedido de alternativas não deve mais disputar rede com a navegação já confirmada.
+        routeJob?.cancel()
         val t0 = android.os.SystemClock.elapsedRealtime()
         viewModelScope.launch { rememberPlace(p.place) }
         NavStatus.start(route, p.place, via = listOfNotNull(p.via?.latLon), tipo = p.tipo)
