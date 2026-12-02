@@ -282,6 +282,8 @@ quadrado da posição (3x3) pela prévia de rota (10 primeiros quadrados da rota
 O mapa desenha a camada `hazards` (zoom 13+) a partir de uma fonte GeoJSON atualizada só quando os quadrados mudam. Interruptores por categoria
 em Perfil (`PerigoPrefs`). Design completo: [spec](superpowers/specs/2026-11-24-radares-lombadas-design.md).
 
+**Velocidade dos radares.** Só radar de velocidade (`RADAR` e `RADAR_DE_TRECHO`) mostra número. `rotuloVelocidadeDoRadar(PerigoPonto)` (puro, em `Perigo.kt`) devolve o limite como texto ("60") ou nulo (sem limite, limite inválido, semáforo com câmera, lombada e demais); no mapa o pino vira uma placa (disco branco de aro vermelho com o número, `perigoLimiteBitmap`), com imagem por (tipo, limite) registrada sob demanda no estilo (`perigoIconId(tipo, rotulo)`; poucos limites distintos, então poucas imagens) e sem número o pino é o de sempre. `textoLimiteDoRadar(AlertaPerigo)` (puro, em `AvisadorDePerigos.kt`) alimenta a linha em destaque do cartão: "Limite 60 km/h", "Média de 60 km/h" (trecho), "Limite desconhecido" (radar de velocidade sem limite) ou nenhuma linha. Voz e regras de alerta não mudam. Design: [spec](superpowers/specs/2026-12-02-velocidade-dos-radares-design.md).
+
 ## Dados do Pardal (radares, lombadas e pontos de atenção)
 
 Fonte principal dos avisos de perigo; o Overpass vira reserva. Dados de [murkiriel/pardal](https://github.com/murkiriel/pardal) (base derivada do OpenStreetMap, ODbL 1.0; DNIT, PRF, ANTT, Inmetro, órgãos estaduais e municipais). Atribuição em Perfil > Avisos na estrada > Dados de radares e em `NOTICE-DADOS.md`. Design: [spec](superpowers/specs/2026-11-24-integracao-pardal-design.md).
