@@ -58,7 +58,7 @@ class BuscaDeLimitesTest {
 
     @Test
     fun publicaLimitesDaRotaAtiva() = runTest {
-        val busca = BuscaDeLimites(TestScope(StandardTestDispatcher(testScheduler))) { _, _ -> lim }
+        val busca = BuscaDeLimites(TestScope(StandardTestDispatcher(testScheduler))) { _, _, _ -> lim }
         val job = busca.iniciar()
         runCurrent()
         assertNull(NavStatus.state.value.limites)
@@ -74,7 +74,7 @@ class BuscaDeLimitesTest {
         val primeira = CompletableDeferred<LimitesDaRota?>()
         var chamadas = 0
         var canceladaPrimeira = false
-        val busca = BuscaDeLimites(escopo) { _, _ ->
+        val busca = BuscaDeLimites(escopo) { _, _, _ ->
             chamadas++
             if (chamadas == 1) {
                 try { primeira.await() } catch (e: CancellationException) { canceladaPrimeira = true; throw e }
@@ -96,7 +96,7 @@ class BuscaDeLimitesTest {
     @Test
     fun falhaNaoPropagaENaoPublica() = runTest {
         val escopo = CoroutineScope(StandardTestDispatcher(testScheduler))
-        val job = BuscaDeLimites(escopo) { _, _ -> error("rede") }.iniciar()
+        val job = BuscaDeLimites(escopo) { _, _, _ -> error("rede") }.iniciar()
         NavStatus.start(route(), dest)
         runCurrent()
         assertNull(NavStatus.state.value.limites)
@@ -111,7 +111,7 @@ class BuscaDeLimitesTest {
     fun pararNavegacaoCancelaBuscaEmAndamento() = runTest {
         val escopo = CoroutineScope(StandardTestDispatcher(testScheduler))
         var cancelada = false
-        val job = BuscaDeLimites(escopo) { _, _ ->
+        val job = BuscaDeLimites(escopo) { _, _, _ ->
             try { awaitCancellation() } catch (e: CancellationException) { cancelada = true; throw e }
         }.iniciar()
         NavStatus.start(route(), dest)
@@ -119,6 +119,45 @@ class BuscaDeLimitesTest {
         NavStatus.stop()
         runCurrent()
         assertTrue(cancelada)
+        job.cancel()
+    }
+
+    @Test
+    fun publicaParciaisNaOrdemEOFinal() = runTest {
+        val escopo = CoroutineScope(StandardTestDispatcher(testScheduler))
+        val vistos = ArrayList<LimitesDaRota?>()
+        val busca = BuscaDeLimites(escopo, publicar = { v, l -> vistos += l; NavStatus.setLimites(v, l) }) { _, _, progresso ->
+            progresso(lim); progresso(lim2); lim2
+        }
+        val job = busca.iniciar()
+        NavStatus.start(route(), dest)
+        runCurrent()
+        assertEquals(listOf<LimitesDaRota?>(lim, lim2, lim2), vistos)
+        assertEquals(lim2, NavStatus.state.value.limites)
+        job.cancel()
+    }
+
+    @Test
+    fun parcialDeVersaoVelhaEDescartado() = runTest {
+        val escopo = CoroutineScope(StandardTestDispatcher(testScheduler))
+        val liberar = CompletableDeferred<Unit>()
+        var chamadas = 0
+        val busca = BuscaDeLimites(escopo) { _, _, progresso ->
+            chamadas++
+            if (chamadas == 1) {
+                NavStatus.setRoute(route()) // a versao desta busca ja foi superada
+                progresso(lim)
+                liberar.await()
+                lim
+            } else { progresso(lim2); lim2 }
+        }
+        val job = busca.iniciar()
+        NavStatus.start(route(), dest)
+        runCurrent()
+        assertEquals(lim2, NavStatus.state.value.limites) // o parcial (lim) da versao velha nao entrou
+        liberar.complete(Unit)
+        runCurrent()
+        assertEquals(lim2, NavStatus.state.value.limites)
         job.cancel()
     }
 }

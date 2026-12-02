@@ -33,27 +33,30 @@ class ValhallaClient(
 
     /**
      * Limites de velocidade da via ao longo de [route] (Valhalla `/trace_attributes`, em fatias de até
-     * [PONTOS_POR_FATIA] pontos, cada uma repetindo o último ponto da anterior). Fatia que falha (rede, servidor, forma
-     * que não casa com o grafo) fica desconhecida sem afetar as outras. Nunca lança por falha (só repassa o
-     * cancelamento); null se nenhuma fatia respondeu.
+     * [PONTOS_POR_FATIA] pontos e [METROS_POR_FATIA] m, cada uma repetindo o último ponto da anterior). As arestas são
+     * posicionadas pelo `edge.length` (não pelos índices de forma do servidor). Fatia que falha (rede, servidor, forma
+     * que não casa com o grafo, comprimentos que não batem) fica sem intervalo (desconhecida) sem afetar as outras.
+     * [aoProgresso] recebe, após cada fatia, os intervalos acumulados até então (o que ainda não foi buscado fica
+     * desconhecido). Nunca lança por falha (só repassa o cancelamento); null se nenhuma fatia trouxe limites.
      */
-    suspend fun limites(route: Route, tipo: TipoDeRota): LimitesDaRota? {
+    suspend fun limites(route: Route, tipo: TipoDeRota, aoProgresso: (LimitesDaRota) -> Unit = {}): LimitesDaRota? {
         val cum = route.cumulativeM
-        val fatias = fatiar(route.shape.size)
         val intervalos = ArrayList<Intervalo>()
-        var algumaOk = false
-        for (f in fatias) {
+        for (f in fatiar(cum)) {
             val parte = try {
                 val body = buildLimitesRequest(route.shape.subList(f.first, f.last + 1), tipo)
-                parseLimites(http.postJson("$baseUrl/trace_attributes", body), f.first, cum).also { algumaOk = true }
+                parseLimites(http.postJson("$baseUrl/trace_attributes", body), f.first, f.last, cum)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                listOf(Intervalo(cum[f.first], cum[f.last], null))
+                emptyList()
             }
-            intervalos += parte
+            if (parte.isNotEmpty()) {
+                intervalos += parte
+                aoProgresso(LimitesDaRota(intervalos.toList()))
+            }
         }
-        return if (algumaOk) LimitesDaRota(intervalos) else null
+        return if (intervalos.isNotEmpty()) LimitesDaRota(intervalos.toList()) else null
     }
 
     companion object {
@@ -62,13 +65,21 @@ class ValhallaClient(
         /** Máximo de pontos da geometria por pedido de limites. */
         const val PONTOS_POR_FATIA = 1000
 
-        /** Faixas de índices (inclusivas) que cobrem [total] pontos; cada uma começa no último índice da anterior. */
-        fun fatiar(total: Int, max: Int = PONTOS_POR_FATIA): List<IntRange> {
+        /** Máximo de distância por pedido (o servidor público recusa traços acima de 200 km). */
+        const val METROS_POR_FATIA = 100_000.0
+
+        /**
+         * Faixas de índices (inclusivas) que cobrem a rota de distâncias acumuladas [cum]; cada uma começa no último
+         * índice da anterior, tem no máximo [maxPontos] pontos e [maxM] metros (exceto um único segmento mais longo).
+         */
+        fun fatiar(cum: DoubleArray, maxPontos: Int = PONTOS_POR_FATIA, maxM: Double = METROS_POR_FATIA): List<IntRange> {
+            val total = cum.size
             if (total < 2) return emptyList()
             val out = ArrayList<IntRange>()
             var ini = 0
             while (ini < total - 1) {
-                val fim = minOf(ini + max - 1, total - 1)
+                var fim = ini + 1
+                while (fim + 1 < total && fim + 1 - ini < maxPontos && cum[fim + 1] - cum[ini] <= maxM) fim++
                 out += ini..fim
                 ini = fim
             }
@@ -78,23 +89,41 @@ class ValhallaClient(
         fun buildLimitesRequest(pontos: List<LatLon>, tipo: TipoDeRota): String {
             val costing = if (tipo == TipoDeRota.CARRO) "auto" else "motorcycle"
             return """{"encoded_polyline":"${Polyline.encode(pontos, 6).replace("\\", "\\\\")}","costing":"$costing",""" +
-                """"shape_match":"edge_walk","filters":{"attributes":["edge.speed_limit","edge.begin_shape_index","edge.end_shape_index"],"action":"include"}}"""
+                """"shape_match":"edge_walk","filters":{"attributes":["edge.speed_limit","edge.length"],"action":"include"}}"""
         }
 
         /**
-         * Lê a resposta do `/trace_attributes` de uma fatia que começa no ponto [offsetIndice] da rota: os índices das
-         * arestas são da fatia, então são deslocados e convertidos em metros por [cum]. speed_limit ausente/0 = null.
+         * Lê a resposta do `/trace_attributes` da fatia que vai do ponto [ini] ao [fim] da rota. Os índices de forma das
+         * arestas não são usados (referem-se à forma montada pelo servidor): cada aresta é posicionada acumulando o
+         * `edge.length` (km) desde cum[ini], normalizado para a distância da fatia. Aresta sem comprimento válido, soma
+         * que diverge mais de 15% da distância da fatia ou fatia sem distância: devolve vazio (desconhecida).
+         * speed_limit ausente/0 = null.
          */
-        fun parseLimites(texto: String, offsetIndice: Int, cum: DoubleArray): List<Intervalo> {
+        fun parseLimites(texto: String, ini: Int, fim: Int, cum: DoubleArray): List<Intervalo> {
             val edges = json.parseToJsonElement(texto).jsonObject["edges"] as? JsonArray ?: return emptyList()
+            if (edges.isEmpty() || ini < 0 || fim >= cum.size || fim <= ini) return emptyList()
+            val dist = cum[fim] - cum[ini]
+            if (!(dist > 0.0)) return emptyList()
+            val comp = DoubleArray(edges.size)
+            val kmh = arrayOfNulls<Int>(edges.size)
+            var soma = 0.0
+            edges.forEachIndexed { i, el ->
+                val e = el as? JsonObject ?: return emptyList()
+                val l = e["length"]?.jsonPrimitive?.doubleOrNull?.times(1000.0) ?: return emptyList()
+                if (l.isNaN() || l.isInfinite() || l < 0.0) return emptyList()
+                comp[i] = l
+                soma += l
+                kmh[i] = e["speed_limit"]?.jsonPrimitive?.doubleOrNull?.toInt()?.takeIf { it > 0 }
+            }
+            if (!(soma > 0.0) || Math.abs(soma - dist) / dist > 0.15) return emptyList()
+            val escala = dist / soma
             val out = ArrayList<Intervalo>()
-            for (el in edges) {
-                val e = el as? JsonObject ?: continue
-                val ini = (e["begin_shape_index"]?.jsonPrimitive?.intOrNull ?: continue) + offsetIndice
-                val fim = (e["end_shape_index"]?.jsonPrimitive?.intOrNull ?: continue) + offsetIndice
-                if (ini < 0 || fim >= cum.size || fim <= ini) continue
-                val kmh = e["speed_limit"]?.jsonPrimitive?.doubleOrNull?.toInt()?.takeIf { it > 0 }
-                out += Intervalo(cum[ini], cum[fim], kmh)
+            var acc = 0.0
+            for (i in comp.indices) {
+                val de = cum[ini] + acc * escala
+                acc += comp[i]
+                val ate = if (i == comp.lastIndex) cum[fim] else minOf(cum[ini] + acc * escala, cum[fim])
+                if (ate > de) out += Intervalo(de, ate, kmh[i])
             }
             return out
         }

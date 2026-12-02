@@ -123,7 +123,7 @@ class TrackingService : Service() {
         val source = locationSourceFactory(this, NavStatus.state.value.active)
 
         buscaDeLimites?.cancel()
-        buscaDeLimites = BuscaDeLimites(scope) { route, tipo -> NavServices.router.limites(route, tipo) }.iniciar()
+        buscaDeLimites = BuscaDeLimites(scope) { route, tipo, progresso -> NavServices.router.limites(route, tipo, progresso) }.iniciar()
 
         job = scope.launch {
             try {
