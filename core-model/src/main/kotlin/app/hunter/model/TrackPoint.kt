@@ -17,6 +17,11 @@ data class TrackPoint(
     val bearingDeg: Float? = null,
     /** `Location.elapsedRealtimeNanos` (relógio monotônico; serve para medir a idade do ponto sem depender da hora do aparelho). */
     val elapsedRealtimeNanos: Long? = null,
+    /**
+     * Ponto que serve só para orientar a navegação (posição de rede ou última posição conhecida): impreciso,
+     * nunca deve entrar na viagem gravada. Pontos de GPS têm `false`.
+     */
+    val apenasNavegacao: Boolean = false,
 )
 
 object Geo {

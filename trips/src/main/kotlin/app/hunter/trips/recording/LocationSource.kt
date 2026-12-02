@@ -40,12 +40,12 @@ class AndroidLocationSource(
             trySend(location.toTrackPoint())
         }
         val net = LocationListener { location ->
-            if (System.currentTimeMillis() - lastGpsAt > GPS_SILENCE_MS) trySend(location.toTrackPoint())
+            if (System.currentTimeMillis() - lastGpsAt > GPS_SILENCE_MS) trySend(location.toTrackPoint(apenasNavegacao = true))
         }
 
         if (includeNetwork) {
-            runCatching { manager.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull()?.let { trySend(it.toTrackPoint()) }
-                ?: runCatching { manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()?.let { trySend(it.toTrackPoint()) }
+            runCatching { manager.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull()?.let { trySend(it.toTrackPoint(apenasNavegacao = true)) }
+                ?: runCatching { manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()?.let { trySend(it.toTrackPoint(apenasNavegacao = true)) }
         }
         manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, intervalMs, 0f, gps, Looper.getMainLooper())
         if (includeNetwork && manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
@@ -62,7 +62,7 @@ class AndroidLocationSource(
     }
 }
 
-internal fun Location.toTrackPoint() = TrackPoint(
+internal fun Location.toTrackPoint(apenasNavegacao: Boolean = false) = TrackPoint(
     timeMs = time,
     latitude = latitude,
     longitude = longitude,
@@ -71,4 +71,5 @@ internal fun Location.toTrackPoint() = TrackPoint(
     accuracyM = if (hasAccuracy()) accuracy else null,
     bearingDeg = if (hasBearing()) bearing else null,
     elapsedRealtimeNanos = elapsedRealtimeNanos,
+    apenasNavegacao = apenasNavegacao,
 )

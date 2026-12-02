@@ -59,8 +59,12 @@ class TrackingService : Service() {
     @Volatile
     private var destroyed = false
 
-    /** Trocável em testes instrumentados. */
-    internal var locationSourceFactory: (Context) -> LocationSource = { AndroidLocationSource(it) }
+    /**
+     * Trocável em testes instrumentados. O booleano é "há navegação ativa": com ela a fonte inclui posição de
+     * rede/última conhecida (primeiro fix mais rápido); esses pontos vêm marcados e não vão para a gravação.
+     */
+    internal var locationSourceFactory: (Context, Boolean) -> LocationSource =
+        { ctx, comRede -> AndroidLocationSource(ctx, includeNetwork = comRede) }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -114,16 +118,17 @@ class TrackingService : Service() {
         )
         // Avisos de radar/lombada: ~1 Hz, no mesmo fluxo de posição (sem outro listener de GPS).
         val perigos = PerigoMonitor(PerigoStatus.repositorio)
-        val source = locationSourceFactory(this)
+        val source = locationSourceFactory(this, NavStatus.state.value.active)
 
         job = scope.launch {
             try {
                 recorder.startOrResume(NavStatus.state.value.destination?.let { "Para ${it.name}" })
-                source.updates().collect { p ->
-                    recorder.onPoint(p)
-                    nav.onPoint(p)?.forEach(::speak)
-                    perigos.onPoint(p, NavStatus.state.value).forEach(::speak)
-                }
+                val roteador = RoteadorDePontos(
+                    navegacao = { p -> nav.onPoint(p)?.forEach(::speak) },
+                    avisos = { p -> perigos.onPoint(p, NavStatus.state.value).forEach(::speak) },
+                    gravacao = { p -> recorder.onPoint(p) },
+                )
+                source.updates().collect { p -> roteador.entregar(p) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: SecurityException) {
