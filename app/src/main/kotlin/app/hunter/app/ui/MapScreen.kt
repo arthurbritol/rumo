@@ -723,6 +723,24 @@ fun MapScreen(
             )
         }
 
+        // ----- Selo do limite da via -----
+        // Só navegando e com limite conhecido. Fica acima do cartão de perigo (mesmo canto, embaixo à esquerda), sem tocar a
+        // velocidade/barra (embaixo), o banner (topo) nem os botões (direita).
+        if (navigating) {
+            val limiteVia = limiteParaSelo(nav.limites, nav.progress?.alongM)
+            if (limiteVia != null) {
+                val kmhAtual = rec.lastPoint?.speedMps?.let { it * 3.6 }
+                val acimaDoPerigo = el.alertaPerigo && alerta != null && livreParaAviso
+                LimiteSelo(
+                    limiteVia, excedeu(kmhAtual, limiteVia),
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .windowInsetsPadding(seguros.only(WindowInsetsSides.Start + WindowInsetsSides.Bottom))
+                        .padding(start = 16.dp, bottom = (if (landscape) 92.dp else controlsBottom) + (if (acimaDoPerigo) 88.dp else 0.dp)),
+                )
+            }
+        }
+
         // ----- Navegação -----
         if (navigating) {
             val stopNav = { TrackingService.stop(context); vm.stopNavigationNow() }
