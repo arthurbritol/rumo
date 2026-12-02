@@ -748,6 +748,8 @@ class HunterViewModel(app: Application) : AndroidViewModel(app) {
         val route = p.route ?: return false
         viewModelScope.launch { rememberPlace(p.place) }
         NavStatus.start(route, p.place, via = listOfNotNull(p.via?.latLon), tipo = p.tipo)
+        // Posição conhecida: já publica o primeiro progresso (o serviço só entra depois e a tela ficaria vazia).
+        _live.value?.let { l -> app.hunter.nav.progressoInicial(route, LatLon(l.latitude, l.longitude), l.accuracyM)?.let(NavStatus::setProgress) }
         if (PerigoStatus.categorias.value.isNotEmpty()) app.hunter.app.perigos.PardalGraph.gatilho?.aoRota(route)
         adviceJob?.cancel()
         _preview.value = null
