@@ -22,7 +22,7 @@ class PreviaDeRotasTest {
         PreviewUi(place, perfil, routes = listOf(principal), loading = false, via = via)
 
     @Test
-    fun `principal e publicada antes de pedir as alternativas`() = runBlocking {
+    fun `principal e publicada antes de pedir as alternativas`() { runBlocking {
         val log = mutableListOf<String>()
         carregarRotasEmDuasEtapas(
             pedir = { n -> log += "pedir$n"; if (n == 0) listOf(principal) else listOf(principal, alt1, alt2) },
@@ -31,9 +31,10 @@ class PreviaDeRotasTest {
         )
         assertEquals(listOf("pedir0", "publicar", "pedir2", "anexar3"), log)
     }
+    }
 
     @Test
-    fun `falha das alternativas e silenciosa e cancelamento propaga`() = runBlocking {
+    fun `falha das alternativas e silenciosa e cancelamento propaga`() { runBlocking {
         var publicou = false
         carregarRotasEmDuasEtapas(
             pedir = { n -> if (n == 0) listOf(principal) else error("timeout") },
@@ -48,15 +49,17 @@ class PreviaDeRotasTest {
             )
         }
     }
+    }
 
     @Test
-    fun `com via nao pede alternativas`() = runBlocking {
+    fun `com via nao pede alternativas`() { runBlocking {
         val pedidos = mutableListOf<Int>()
         carregarRotasEmDuasEtapas(
             pedir = { n -> pedidos += n; listOf(principal) },
             publicarPrincipal = {}, anexar = { _, _ -> }, comAlternativas = false,
         )
         assertEquals(listOf(0), pedidos)
+    }
     }
 
     @Test
