@@ -715,20 +715,26 @@ class HunterViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             try {
-                val routes = NavServices.router.route(
-                    LatLon(from.latitude, from.longitude), p.place.latLon, p.profile, alternates = 2,
-                    via = listOfNotNull(p.via?.latLon), tipo = p.tipo,
+                val origem = LatLon(from.latitude, from.longitude)
+                carregarRotasEmDuasEtapas(
+                    pedir = { alt ->
+                        NavServices.router.route(origem, p.place.latLon, p.profile, alternates = alt, via = listOfNotNull(p.via?.latLon), tipo = p.tipo)
+                    },
+                    publicarPrincipal = { routes ->
+                        _preview.update { cur ->
+                            if (cur == null || cur.place != p.place || cur.profile != p.profile || cur.via != p.via) cur
+                            else cur.copy(routes = routes, selected = 0, loading = false, error = if (routes.isEmpty()) "Nenhuma rota encontrada." else null)
+                        }
+                        // Prévia: só os primeiros quadrados da rota escolhida (alternativas não carregam; na navegação a janela de 25 km é reposta).
+                        if (PerigoStatus.categorias.value.isNotEmpty()) routes.firstOrNull()?.let {
+                            PerigoStatus.repositorio?.aoPreviaDeRota(it.shape)
+                            app.hunter.app.perigos.PardalGraph.gatilho?.aoRota(it)
+                        }
+                        refreshFuelAdvice()
+                    },
+                    anexar = { principal, alternativas -> _preview.update { it.comAlternativas(p, principal, alternativas) } },
+                    comAlternativas = p.via == null,
                 )
-                _preview.update { cur ->
-                    if (cur == null || cur.place != p.place || cur.profile != p.profile || cur.via != p.via) cur
-                    else cur.copy(routes = routes, selected = 0, loading = false, error = if (routes.isEmpty()) "Nenhuma rota encontrada." else null)
-                }
-                // Prévia: só os primeiros quadrados da rota escolhida (alternativas não carregam; na navegação a janela de 25 km é reposta).
-                if (PerigoStatus.categorias.value.isNotEmpty()) routes.firstOrNull()?.let {
-                    PerigoStatus.repositorio?.aoPreviaDeRota(it.shape)
-                    app.hunter.app.perigos.PardalGraph.gatilho?.aoRota(it)
-                }
-                refreshFuelAdvice()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {

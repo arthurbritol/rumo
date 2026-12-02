@@ -45,7 +45,7 @@ object NavStatus {
 
 /** Serviços de rede compartilhados (um cliente só). */
 object NavServices {
-    val router: ValhallaClient by lazy { ValhallaClient() }
+    val router: ValhallaClient by lazy { ValhallaClient(UrlConnectionHttp(readTimeoutMs = 15_000, attempts = 2)) }
     val geocoder: PhotonGeocoder by lazy { PhotonGeocoder() }
     val fuelStations: FuelStationFinder by lazy { FuelStationFinder() }
 }
