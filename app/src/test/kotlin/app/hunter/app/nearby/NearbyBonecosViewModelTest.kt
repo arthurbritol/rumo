@@ -332,6 +332,77 @@ class NearbyBonecosViewModelTest {
         assertEquals(2, r.link.connects.size)
     }
 
+    private fun TestScope.encontroNaQuina(r: Rig): String {
+        r.vm.iniciarBonecos()
+        r.positions.tryEmit(quina)
+        for (c in listOf("-21:-41", "-22:-42", "-21:-42", "-22:-41")) r.link.openedFlow.tryEmit(c)
+        r.vm.ligar(pref)
+        r.vm.proporPonto(-20.999, -40.999, 2)
+        val id = "0123456789abcdef"
+        r.link.eventFlow.tryEmit(
+            NearbyEvent(
+                "-21:-41",
+                ServerMessage.Encontro(
+                    id, Ponto(-20.999, -40.999), 0, "eu1",
+                    listOf(
+                        Participante("eu1", null, null, false, null, null, false),
+                        Participante("outro1", null, null, false, null, null, false),
+                    ),
+                ),
+            ),
+        )
+        return id
+    }
+
+    @Test
+    fun `voltar a visivel no encontro mantem a busca depois que ele acaba`() = runTest {
+        val r = rig()
+        val id = encontroNaQuina(r)
+        advanceTimeBy(3_000)
+        r.vm.alternarInvisivel()
+        advanceTimeBy(3_000)
+        val desde = r.link.sent.size
+        r.vm.alternarInvisivel()
+        val depois = r.link.sent.drop(desde)
+        // Todas as células abertas voltam: visivel:true e procurar.
+        for (c in listOf("-21:-41", "-22:-42", "-21:-42", "-22:-41")) {
+            assertTrue(ClientMessage.Visivel(true) to c in depois, "visivel em $c")
+        }
+        assertTrue(depois.any { it.first is ClientMessage.Procurar })
+        r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Fim(id, MotivoFim.CHEGARAM)))
+        assertTrue(r.vm.estado.value !is NearbyUiState.Desligado) // a busca continua
+        assertEquals(pref, r.vm.preferencia.value)
+    }
+
+    @Test
+    fun `ficar invisivel procurando sem encontro manda visivel false uma vez so`() = runTest {
+        val r = rig()
+        r.abrirCentro()
+        r.vm.ligar(pref)
+        val desde = r.link.sent.size
+        r.vm.alternarInvisivel()
+        assertEquals(1, r.link.sent.drop(desde).count { it == (ClientMessage.Visivel(false) to "-21:-41") })
+    }
+
+    @Test
+    fun `espera em resposta a visivel false e reenviada ate 3 vezes`() = runTest {
+        val r = rig()
+        r.abrirCentro()
+        advanceTimeBy(5_000)
+        r.vm.alternarInvisivel()
+        fun falsos() = r.link.sent.count { it == (ClientMessage.Visivel(false) to "-21:-41") }
+        assertEquals(1, falsos())
+        repeat(3) { i ->
+            r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Erro("espera", restanteMs = 1_500)))
+            advanceTimeBy(2_000)
+            assertEquals(2 + i, falsos())
+        }
+        r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Erro("espera", restanteMs = 1_500)))
+        advanceTimeBy(2_000)
+        assertEquals(4, falsos()) // limite de 3 tentativas
+        assertFalse(r.vm.visivelAgora.value)
+    }
+
     @Test
     fun `procurar rolê com invisivel e bloqueado`() = runTest {
         val r = rig(invisivel = true)

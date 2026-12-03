@@ -239,6 +239,10 @@ class NearbyViewModel(
     private val reprepararJobs = mutableMapOf<String, Job>()
     private val tentativasInvisivel = mutableMapOf<String, Int>()
 
+    /** Quando saiu o último `visivel` (true ou false) de cada quadrado: uma `espera` logo depois é dele. */
+    private val ultimoVisivelEm = mutableMapOf<String, Long>()
+    private val tentativasEspera = mutableMapOf<String, Int>()
+
     /** Ficou invisível no meio de um encontro: continua nele e a busca para quando ele acabar. */
     private var pararAoFimDoEncontro = false
 
@@ -514,6 +518,7 @@ class NearbyViewModel(
     /** [visivelEnviadoEm] guarda os quadrados onde a pessoa está visível agora (e quando mandou), para não repetir. */
     private fun enviarVisivel(cell: String, v: Boolean) {
         link.send(ClientMessage.Visivel(v), cell)
+        ultimoVisivelEm[cell] = clock()
         if (v) visivelEnviadoEm[cell] = clock() else visivelEnviadoEm.remove(cell)
     }
 
@@ -554,6 +559,7 @@ class NearbyViewModel(
             is ServerMessage.Vizinhos, is ServerMessage.Propostas -> {
                 if (e.extra || e.celula !in cells) return // a conexão extra do encontro não alimenta as listas
                 if (m is ServerMessage.Vizinhos) {
+                    tentativasEspera.remove(e.celula) // o quadrado respondeu: novas esperas recomeçam a contagem
                     listasProprias[e.celula] = m.lista
                     atualizarBonecos()
                 }
@@ -1067,15 +1073,25 @@ class NearbyViewModel(
         _invisivel.value = novo
         if (novo) {
             // Some na hora (o servidor empurra a lista nova); as conexões ficam para continuar vendo os outros.
-            if (coletando) for (c in cells) enviarVisivel(c, false)
+            // Procurando sem encontro e com o mapa na tela, `parar` já manda o `visivel:false` a cada quadrado.
+            val pararJaManda = pref != null && state.encontro == null && lendo()
+            if (coletando && !pararJaManda) for (c in cells) enviarVisivel(c, false)
             if (pref != null) {
                 // Num encontro em andamento a pessoa continua nele até acabar; sem encontro, a busca para já.
                 if (state.encontro != null) pararAoFimDoEncontro = true else parar(null)
             }
             reconciliar()
         } else {
-            reconciliar()
-            casa?.let { if (it in abertas) prepararCelula(it) } // volta a aparecer
+            pararAoFimDoEncontro = false // voltou a aparecer: a busca segue depois do encontro
+            if (pref != null) {
+                // `publicar` refaz `visivel:true` + `procurar` em todos os quadrados abertos (o servidor aceita
+                // `procurar` também durante o encontro).
+                needProcurar = true
+                reconciliar()
+            } else {
+                reconciliar()
+                casa?.let { if (it in abertas) prepararCelula(it) } // volta a aparecer
+            }
         }
         atualizarVisivelAgora()
     }
@@ -1155,6 +1171,8 @@ class NearbyViewModel(
         reprepararJobs.values.forEach { it.cancel() }
         reprepararJobs.clear()
         tentativasInvisivel.clear()
+        tentativasEspera.clear()
+        ultimoVisivelEm.clear()
         pausaJob?.cancel()
         pausaJob = null
         pararAoFimDoEncontro = false
@@ -1190,6 +1208,8 @@ class NearbyViewModel(
         listasOpostas.clear()
         casa = null
         visivelEnviadoEm.clear()
+        ultimoVisivelEm.clear()
+        tentativasEspera.clear()
         pubUltimoMs = null
         leituraUltimoMs = null
         atualizarBonecos()
@@ -1303,9 +1323,13 @@ class NearbyViewModel(
         when (m.codigo) {
             "espera" -> {
                 if (propondo && cell == encCell) return false // a espera é da proposta
-                val em = visivelEnviadoEm[cell] ?: return false
+                val em = ultimoVisivelEm[cell] ?: return false
                 if (agora - em > ESPERA_VISIVEL_JANELA_MS) return false
-                reagendar(cell, (m.restanteMs ?: VISIVEL_INTERVALO_MS) + 100)
+                // Refaz o quadrado no estado de agora (visível ou não) depois do tempo do servidor; no máximo 3 vezes,
+                // para nunca deixar a pessoa visível (ou invisível) sem querer.
+                val n = (tentativasEspera[cell] ?: 0) + 1
+                tentativasEspera[cell] = n
+                if (n <= MAX_TENTATIVAS_ESPERA) reagendar(cell, (m.restanteMs ?: VISIVEL_INTERVALO_MS) + 100)
             }
             "invisivel" -> {
                 val n = (tentativasInvisivel[cell] ?: 0) + 1
@@ -1380,6 +1404,7 @@ class NearbyViewModel(
         const val VISIVEL_INTERVALO_MS = 2_000L // o servidor aceita 1 `visivel` a cada 2 s por conexão
         const val ESPERA_VISIVEL_JANELA_MS = 3_000L // `espera` logo depois de um `visivel:true` é dele
         const val MAX_TENTATIVAS_INVISIVEL = 3
+        const val MAX_TENTATIVAS_ESPERA = 3
         const val CHEIO_ESPERA_MS = 60_000L
         const val PAUSA_INDISPONIVEL_MS = 10 * 60_000L
         const val MODERACAO_RECENTE_MS = 30_000L
