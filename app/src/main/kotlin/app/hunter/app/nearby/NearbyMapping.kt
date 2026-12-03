@@ -207,6 +207,8 @@ fun textoDoErro(codigo: String, restanteMs: Long?): String? = when (codigo) {
     "indisponivel" -> "Não foi possível propor agora. Tente de novo daqui a pouco"
     "ponto_invalido" -> "Esse ponto não serve para um encontro"
     "nao_procurando", "posicao_implausivel" -> null // tratados em silêncio
+    // Dos bonecos (visibilidade) ou de um servidor que ainda não os conhece: nada que a pessoa possa fazer.
+    "invisivel", "somente_leitura", "mensagem_invalida" -> null
     else -> "Algo deu errado. Tente de novo"
 }
 

@@ -44,7 +44,27 @@ class NearbyBonecosViewModelTest {
         val vm: NearbyViewModel,
     )
 
-    private fun TestScope.rig(aceitou: Boolean = true, invisivel: Boolean = false, signedIn: () -> Boolean = { true }): Rig {
+    /**
+     * Servidor antigo (sem bonecos) por cima de um [FakeLink]: responde a cada mensagem com o erro de [resposta]
+     * (no máximo [limite] respostas, para um vai e vem sem fim não travar o teste).
+     */
+    private class ServidorAntigo(val base: FakeLink, val resposta: (ClientMessage) -> String?, val limite: Int = 200) : NearbyLink by base {
+        var respostas = 0
+        override fun send(msg: ClientMessage, cell: String?) {
+            base.send(msg, cell)
+            val codigo = resposta(msg) ?: return
+            if (cell == null || respostas >= limite) return
+            respostas++
+            base.eventFlow.tryEmit(NearbyEvent(cell, ServerMessage.Erro(codigo)))
+        }
+    }
+
+    private fun TestScope.rig(
+        aceitou: Boolean = true,
+        invisivel: Boolean = false,
+        signedIn: () -> Boolean = { true },
+        envolver: (FakeLink) -> NearbyLink = { it },
+    ): Rig {
         val link = FakeLink()
         val leitor = FakeLink()
         val positions = MutableSharedFlow<TrackPoint>(extraBufferCapacity = 8)
@@ -53,7 +73,7 @@ class NearbyBonecosViewModelTest {
             it.definirInvisivel(invisivel)
         }
         val vm = NearbyViewModel(
-            link = link,
+            link = envolver(link),
             leitor = leitor,
             visibilidade = prefs,
             signedIn = signedIn,
@@ -507,6 +527,65 @@ class NearbyBonecosViewModelTest {
         val antes = r.link.sent.count { it.first == ClientMessage.Visivel(true) }
         r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Erro("nao_procurando")))
         assertEquals(antes + 1, r.link.sent.count { it.first == ClientMessage.Visivel(true) })
+    }
+
+    @Test
+    fun `servidor antigo que responde nao_procurando a toda posicao nao vira vai e vem`() = runTest {
+        var antigo: ServidorAntigo? = null
+        val r = rig(envolver = { base ->
+            ServidorAntigo(base, { m -> if (m is ClientMessage.Posicao) "nao_procurando" else null }).also { antigo = it }
+        })
+        r.abrirCentro()
+        // Reenvio na hora só uma vez; a resposta ao reenvio (no mesmo instante) não reenvia de novo.
+        assertEquals(2, r.link.sent.count { it.first == ClientMessage.Visivel(true) })
+        // Mais posições ao longo do tempo: no máximo 3 reenvios por quadrado até chegar uma lista.
+        repeat(10) {
+            advanceTimeBy(31_000)
+            r.positions.tryEmit(centro)
+        }
+        assertEquals(1 + 3, r.link.sent.count { it.first == ClientMessage.Visivel(true) })
+        assertTrue(antigo!!.respostas < 20)
+        assertNull(r.vm.aviso.value)
+        assertNull(r.vm.avisoBonecos.value)
+        // Uma lista do quadrado zera a contagem.
+        r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Vizinhos(emptyList())))
+        advanceTimeBy(31_000)
+        r.positions.tryEmit(centro)
+        assertEquals(1 + 4, r.link.sent.count { it.first == ClientMessage.Visivel(true) })
+    }
+
+    @Test
+    fun `servidor antigo que responde mensagem_invalida ao visivel pausa os bonecos sem aviso`() = runTest {
+        val r = rig(envolver = { base ->
+            ServidorAntigo(base, { m -> if (m is ClientMessage.Visivel) "mensagem_invalida" else null })
+        })
+        r.abrirCentro()
+        assertFalse(r.vm.visivelAgora.value)
+        assertTrue(r.link.disconnects >= 1)
+        assertTrue(r.leitor.disconnects >= 1)
+        assertNull(r.vm.aviso.value)
+        assertEquals(1, r.link.sent.count { it.first is ClientMessage.Visivel })
+        val enviadas = r.link.sent.size
+        advanceTimeBy(60_000)
+        r.positions.tryEmit(centro)
+        assertEquals(enviadas, r.link.sent.size)
+    }
+
+    @Test
+    fun `servidor antigo procurando rolê, mensagem_invalida do visivel nao mostra Algo deu errado e a busca segue`() = runTest {
+        val r = rig(envolver = { base ->
+            ServidorAntigo(base, { m -> if (m is ClientMessage.Visivel) "mensagem_invalida" else null })
+        })
+        r.vm.ligar(pref)
+        r.abrirCentro()
+        assertTrue(r.link.sent.any { it.first == ClientMessage.Visivel(true) })
+        assertNull(r.vm.aviso.value)
+        assertFalse(r.vm.visivelAgora.value)
+        assertTrue(r.link.sent.any { it.first is ClientMessage.Procurar })
+        // Fora da janela de um `visivel`, mensagem_invalida continua sem "Algo deu errado".
+        advanceTimeBy(10_000)
+        r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Erro("mensagem_invalida")))
+        assertNull(r.vm.aviso.value)
     }
 
     @Test

@@ -11,6 +11,7 @@ import app.hunter.nearby.cellsInRadius
 /** Raio de visibilidade dos bonecos (o mesmo do servidor). */
 const val RAIO_BONECOS_KM = 5.0
 
+// Auxiliar de teste: o ViewModel não usa TipoLeitura/quadradosDeLeitura (abre os quadrados direto com cellsInRadius).
 /** Uma conexão de leitura: a Celula do [veiculo]; [somenteLeitura] é o leitor do tipo oposto (`ro=1`). */
 data class TipoLeitura(val veiculo: Veiculo, val somenteLeitura: Boolean)
 

@@ -80,6 +80,7 @@ class NearbyEncounterMappingTest {
         assertEquals("Esse encontro não existe mais", textoDoErro("inexistente", null))
         assertEquals(null, textoDoErro("posicao_implausivel", null))
         assertEquals("Algo deu errado. Tente de novo", textoDoErro("codigo_novo", null))
+        for (c in listOf("invisivel", "somente_leitura", "mensagem_invalida")) kotlin.test.assertNull(textoDoErro(c, null), c)
     }
 }
 

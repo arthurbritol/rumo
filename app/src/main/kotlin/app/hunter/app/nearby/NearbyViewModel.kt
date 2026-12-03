@@ -243,6 +243,13 @@ class NearbyViewModel(
     private val ultimoVisivelEm = mutableMapOf<String, Long>()
     private val tentativasEspera = mutableMapOf<String, Int>()
 
+    /**
+     * Reenvios por `nao_procurando` de cada quadrado (zerados ao chegar `vizinhos`) e quando saiu o último: no máximo
+     * [MAX_TENTATIVAS_NAO_PROCURANDO], 1 a cada [VISIVEL_INTERVALO_MS], para não criar um vai e vem de mensagens cobradas.
+     */
+    private val tentativasNaoProcurando = mutableMapOf<String, Int>()
+    private val naoProcurandoEm = mutableMapOf<String, Long>()
+
     /** Ficou invisível no meio de um encontro: continua nele e a busca para quando ele acabar. */
     private var pararAoFimDoEncontro = false
 
@@ -560,6 +567,7 @@ class NearbyViewModel(
                 if (e.extra || e.celula !in cells) return // a conexão extra do encontro não alimenta as listas
                 if (m is ServerMessage.Vizinhos) {
                     tentativasEspera.remove(e.celula) // o quadrado respondeu: novas esperas recomeçam a contagem
+                    tentativasNaoProcurando.remove(e.celula)
                     listasProprias[e.celula] = m.lista
                     atualizarBonecos()
                 }
@@ -1182,6 +1190,8 @@ class NearbyViewModel(
         reprepararJobs.clear()
         tentativasInvisivel.clear()
         tentativasEspera.clear()
+        tentativasNaoProcurando.clear()
+        naoProcurandoEm.clear()
         ultimoVisivelEm.clear()
         pausaJob?.cancel()
         pausaJob = null
@@ -1220,6 +1230,8 @@ class NearbyViewModel(
         visivelEnviadoEm.clear()
         ultimoVisivelEm.clear()
         tentativasEspera.clear()
+        tentativasNaoProcurando.clear()
+        naoProcurandoEm.clear()
         pubUltimoMs = null
         leituraUltimoMs = null
         atualizarBonecos()
@@ -1325,7 +1337,9 @@ class NearbyViewModel(
     /**
      * Erros de uma conexão do próprio tipo que são dos bonecos; devolve true se tratou. `indisponivel` (bonecos
      * desligados no servidor) pausa sem travar; `cheio` passa a só olhar e tenta de novo; `espera` e `invisivel`
-     * (resposta a um `visivel`/`procurar` cedo demais) refazem o quadrado depois; `nao_procurando` refaz na hora.
+     * (resposta a um `visivel`/`procurar` cedo demais) refazem o quadrado depois; `nao_procurando` refaz na hora (com
+     * limite: servidor antigo responde `nao_procurando` a toda posição de quem só tem boneco); `mensagem_invalida` logo
+     * depois de um `visivel` é de um servidor que ainda não conhece os bonecos: pausa sem aviso, como `indisponivel`.
      */
     private fun erroDosBonecos(cell: String, m: ServerMessage.Erro): Boolean {
         if (!lendo()) return false
@@ -1361,7 +1375,19 @@ class NearbyViewModel(
             }
             "nao_procurando" -> {
                 if (pref != null) return false
-                prepararCelula(cell)
+                val n = tentativasNaoProcurando[cell] ?: 0
+                val ultimo = naoProcurandoEm[cell]
+                if (n < MAX_TENTATIVAS_NAO_PROCURANDO && (ultimo == null || agora - ultimo >= VISIVEL_INTERVALO_MS)) {
+                    tentativasNaoProcurando[cell] = n + 1
+                    naoProcurandoEm[cell] = agora
+                    prepararCelula(cell)
+                }
+            }
+            "mensagem_invalida" -> {
+                if (propondo && cell == encCell) return false // é da proposta
+                val em = ultimoVisivelEm[cell] ?: return false
+                if (agora - em > ESPERA_VISIVEL_JANELA_MS) return false
+                pausarBonecos() // servidor antigo: sem bonecos, a busca de rolê segue
             }
             else -> return false
         }
@@ -1415,6 +1441,7 @@ class NearbyViewModel(
         const val ESPERA_VISIVEL_JANELA_MS = 3_000L // `espera` logo depois de um `visivel:true` é dele
         const val MAX_TENTATIVAS_INVISIVEL = 3
         const val MAX_TENTATIVAS_ESPERA = 3
+        const val MAX_TENTATIVAS_NAO_PROCURANDO = 3
         const val CHEIO_ESPERA_MS = 60_000L
         const val PAUSA_INDISPONIVEL_MS = 10 * 60_000L
         const val MODERACAO_RECENTE_MS = 30_000L
