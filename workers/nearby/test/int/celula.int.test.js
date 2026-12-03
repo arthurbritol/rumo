@@ -57,8 +57,9 @@ describe("Celula", () => {
       expect(todo).not.toContain("uid-secreto");
       expect(todo.toLowerCase()).not.toContain('"uid"');
       const v = ultimaLista(c)[0];
+      // Bonecos por perto: a lista ganhou o tipo de veículo e "procurando" (nada de identidade).
       expect(Object.keys(v).sort()).toEqual(
-        ["combina", "distancia", "lat", "lon", "parada", "ritmo", "rumo", "sessao"],
+        ["combina", "distancia", "lat", "lon", "parada", "procurando", "ritmo", "rumo", "sessao", "veiculo"],
       );
       expect(v.sessao).toMatch(/^[0-9a-f]{16}$/);
       expect(v.combina).toBe(true);

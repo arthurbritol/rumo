@@ -229,3 +229,46 @@ test("veículo inválido: 400 e v não é repassado à Celula", async () => {
   assert.equal(new URL(reg.pedidos[0].url).searchParams.has("v"), false);
   assert.equal(reg.pedidos[0].headers.get("x-rumo-cell"), "-21:-41");
 });
+
+// --- Bonecos por perto: leitor do tipo oposto (ro=1) ---
+
+test("ro=1 com v explícito: repassa à Celula do tipo pedido com x-rumo-ro e x-rumo-veic; ro sai da URL", async () => {
+  const { env, reg } = novoAmbiente();
+  const t = await token();
+  assert.equal((await chamar(pedido(`/ws?cell=-21:-41&v=c&ro=1&t=${t}`), env)).status, 200);
+  assert.equal((await chamar(pedido(`/ws?cell=-21:-41&v=m&ro=1&t=${t}`), env)).status, 200);
+  assert.deepEqual(reg.nomes, ["c|-21:-41", "-21:-41"]);
+  const [carro, moto] = reg.pedidos;
+  assert.equal(carro.headers.get("x-rumo-ro"), "1");
+  assert.equal(carro.headers.get("x-rumo-veic"), "c");
+  assert.equal(moto.headers.get("x-rumo-ro"), "1");
+  assert.equal(moto.headers.get("x-rumo-veic"), "m");
+  for (const p of reg.pedidos) {
+    const u = new URL(p.url);
+    assert.equal(u.searchParams.has("ro"), false);
+    assert.equal(u.searchParams.has("v"), false);
+  }
+});
+
+test("ro=1 sem v explícito, ro com valor inválido ou ro junto com enc: 400 e nada chega à Celula", async () => {
+  const { env, reg } = novoAmbiente();
+  const t = await token();
+  assert.equal((await chamar(pedido(`/ws?cell=-21:-41&ro=1&t=${t}`), env)).status, 400);
+  for (const ro of ["0", "true", "", "2", "1 "]) {
+    assert.equal((await chamar(pedido(`/ws?cell=-21:-41&v=c&ro=${encodeURIComponent(ro)}&t=${t}`), env)).status, 400, `ro ${JSON.stringify(ro)}`);
+  }
+  assert.equal((await chamar(pedido(`/ws?cell=-21:-41&v=c&ro=1&enc=0123456789abcdef&t=${t}`), env)).status, 400);
+  assert.equal(reg.pedidos.length, 0);
+});
+
+test("sem ro (cliente antigo): sem x-rumo-ro; x-rumo-veic diz o tipo da Celula; x-rumo-ro forjado é apagado", async () => {
+  const { env, reg } = novoAmbiente();
+  const t = await token();
+  await chamar(pedido(`/ws?cell=-21:-41&t=${t}`, { "x-rumo-ro": "1", "x-rumo-veic": "c" }), env);
+  await chamar(pedido(`/ws?cell=-21:-41&v=c&t=${t}`), env);
+  assert.deepEqual(reg.nomes, ["-21:-41", "c|-21:-41"]);
+  assert.equal(reg.pedidos[0].headers.get("x-rumo-ro"), null);
+  assert.equal(reg.pedidos[0].headers.get("x-rumo-veic"), "m");
+  assert.equal(reg.pedidos[1].headers.get("x-rumo-ro"), null);
+  assert.equal(reg.pedidos[1].headers.get("x-rumo-veic"), "c");
+});

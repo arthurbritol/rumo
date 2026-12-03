@@ -44,12 +44,14 @@ test("neighborsFor nunca expõe uid, nem o próprio, e traz só os campos combin
   assert.ok(!json.includes(uidB));
   assert.ok(!json.includes(uidA));
   assert.ok(!json.toLowerCase().includes("uid"));
+  // Bonecos por perto: a lista ganhou o tipo de veículo e "procurando" (nada de identidade).
   assert.deepEqual(Object.keys(lista[0]).sort(), [
-    "combina", "distancia", "lat", "lon", "parada", "ritmo", "rumo", "sessao",
+    "combina", "distancia", "lat", "lon", "parada", "procurando", "ritmo", "rumo", "sessao", "veiculo",
   ]);
 });
 
-test("posição enviada difere da real entre 200 e 400 m, é estável e muda no outro dia", async () => {
+// Bonecos por perto: um único desvio de 50 a 100 m (antes 200 a 400 m) também para quem procura rolê.
+test("posição enviada difere da real entre 50 e 100 m, é estável e muda no outro dia", async () => {
   const { p, relogio } = criar();
   p.join("a", "uid-a", ROLE);
   p.join("b", "uid-b", ROLE);
@@ -58,7 +60,7 @@ test("posição enviada difere da real entre 200 e 400 m, é estável e muda no 
   p.update("b", pos(real));
   const [v1] = await p.neighborsFor("a");
   const d = distanceM(real, v1);
-  assert.ok(d >= 195 && d <= 405, `desvio ${d}`);
+  assert.ok(d >= 45 && d <= 105, `desvio ${d}`);
   const [v2] = await p.neighborsFor("a");
   assert.equal(v2.lat, v1.lat);
   assert.equal(v2.lon, v1.lon);
@@ -108,15 +110,16 @@ test("pertencer ao raio compara a posição real de quem pergunta com a posiçã
   for (let i = 0; i < 200 && !(uidFora && uidDentro); i++) {
     const uid = `uid-${i}`;
     const d = distanceM(BASE, await aproximada(uid, real));
-    if (d > 5200 && !uidFora) uidFora = uid; // real 5000 m (dentro de 5,1 km)? ver abaixo
-    if (d < 4800 && !uidDentro) uidDentro = uid;
+    // Desvio de 50 a 100 m (antes 200 a 400 m): limites ajustados à faixa nova.
+    if (d > 5060 && !uidFora) uidFora = uid;
+    if (d < 4990 && !uidDentro) uidDentro = uid;
   }
   assert.ok(uidFora && uidDentro);
 
-  // raio de 5,1 km: o alvo "fora" tem real a 5,0 km (dentro), mas aproximada além de 5,2 km.
+  // raio de 5,05 km: o alvo "fora" tem real a 5,0 km (dentro), mas aproximada além de 5,06 km.
   for (const [uid, esperado] of [[uidFora, false], [uidDentro, true]]) {
     const { p } = criar();
-    p.join("a", "uid-a", { ...ROLE, raioKm: 5.1 });
+    p.join("a", "uid-a", { ...ROLE, raioKm: 5.05 });
     p.join("b", uid, ROLE);
     p.update("a", pos(BASE));
     p.update("b", pos(real));

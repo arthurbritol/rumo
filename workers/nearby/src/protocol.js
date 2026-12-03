@@ -29,6 +29,8 @@ const VALIDADORES = {
     raioKm: numero(5, 20),
   },
   parar: {},
+  // Bonecos por perto: liga (true) ou desliga (false, "invisível") a publicação da posição.
+  visivel: { v: (v) => typeof v === "boolean" },
   posicao: {
     lat: numero(-90, 90),
     lon: numero(-180, 180),

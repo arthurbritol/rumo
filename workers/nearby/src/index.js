@@ -1,7 +1,8 @@
 // Ponto de entrada do Worker `nearby`: roteador HTTP/WebSocket.
 //
 //   GET /health                       -> 200 "ok"
-//   GET /ws?cell=<lat>:<lon>[&v=m|c]&t=<token> (Upgrade: websocket) -> repassa à Celula do quadrado
+//   GET /ws?cell=<lat>:<lon>[&v=m|c][&ro=1]&t=<token> (Upgrade: websocket) -> repassa à Celula do quadrado
+//     (do tipo de veículo `v`); ro=1 (exige `v` explícito) = leitor do tipo oposto, só recebe bonecos
 //   GET /admin/denuncias[?uid=<uid>]  (Authorization: Bearer <ADMIN_TOKEN>) -> denúncias do uid, ou as 500 mais
 //     recentes de todos (índice na Conta reservada INDICE_UID); POST /admin/suspensao?uid=&acao=tirar|por
 //     -> {uid, suspenso}. Rotas do dono: nunca passam pelo /ws nem levam x-rumo-*, nada disso vai ao app.
@@ -15,7 +16,7 @@
 //     definidos aqui (nenhum cabeçalho do cliente, nem o token).
 //
 // O Worker confere o ID token do Firebase e só ele define os cabeçalhos internos
-// x-rumo-uid / x-rumo-exp / x-rumo-cell / x-rumo-enc em que a Celula confia (qualquer x-rumo-* do cliente é apagado). Nada do cliente com esses nomes passa.
+// x-rumo-uid / x-rumo-exp / x-rumo-cell / x-rumo-enc / x-rumo-veic / x-rumo-ro em que a Celula confia (qualquer x-rumo-* do cliente é apagado). Nada do cliente com esses nomes passa.
 // O token (parâmetro `t`) e o uid nunca são registrados em log nem repassados na URL.
 
 import { verifyIdToken, fetchGoogleKeys } from "./auth.js";
@@ -219,9 +220,17 @@ export async function handle(request, env, deps = {}) {
   if (!cellNoBrasil(cell)) return texto("quadrado inválido", 404);
 
   // Tipo de veículo do rolê: ausente ou "m" = moto (cliente antigo; mesma Celula de sempre), "c" = carro.
-  // Cada tipo tem a sua própria Celula, então moto e carro nunca se veem.
-  const v = url.searchParams.get("v") ?? "m";
+  // Cada tipo tem a sua própria Celula; moto e carro só se veem pelo leitor do tipo oposto (ro=1).
+  const vPedido = url.searchParams.get("v");
+  const v = vPedido ?? "m";
   if (v !== "m" && v !== "c") return texto("veículo inválido", 400);
+
+  // Bonecos por perto: ro=1 abre uma conexão só de leitura (não publica, não procura) na Celula do
+  // tipo `v`, que precisa vir explícito. Não combina com a conexão extra de encontro.
+  const ro = url.searchParams.get("ro");
+  if (ro !== null && (ro !== "1" || vPedido === null || url.searchParams.has("enc"))) {
+    return texto("leitura inválida", 400);
+  }
 
   if (request.headers.get("Upgrade") !== "websocket") return texto("esperava WebSocket", 426);
 
@@ -249,6 +258,7 @@ export async function handle(request, env, deps = {}) {
   url.searchParams.delete("t");
   url.searchParams.delete("enc");
   url.searchParams.delete("v");
+  url.searchParams.delete("ro");
   const headers = new Headers(request.headers);
   for (const nome of [...headers.keys()]) {
     if (nome.toLowerCase().startsWith("x-rumo-")) headers.delete(nome);
@@ -257,6 +267,8 @@ export async function handle(request, env, deps = {}) {
   headers.set("x-rumo-exp", String(ident.exp));
   headers.set("x-rumo-cell", cell);
   if (enc !== null) headers.set("x-rumo-enc", enc);
+  headers.set("x-rumo-veic", v);
+  if (ro !== null) headers.set("x-rumo-ro", "1");
 
   const repasse = new Request(url.toString(), { method: "GET", headers });
   // Moto mantém o nome antigo (quadrado puro); carro usa "c|quadrado".

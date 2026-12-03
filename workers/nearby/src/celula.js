@@ -7,6 +7,15 @@
 //   x-rumo-exp  (opcional) exp do token, em segundos; a conexão é fechada 300 s depois dele.
 //   x-rumo-cell (opcional) id canônico do quadrado desta Celula; sem ele a Celula não aceita proposta.
 //   x-rumo-enc  (opcional) id do encontro desta conexão extra (a pessoa está em outro quadrado).
+//   x-rumo-veic (opcional) "m" ou "c": tipo de veículo desta Celula (o boneco leva "moto"/"carro").
+//   x-rumo-ro   (opcional) "1": leitor do tipo oposto (bonecos por perto). Só manda `posicao` (a
+//               posição de quem olha, nunca publicada), `bloquear` e `denunciar`; não entra na
+//               presença, não conta para o limite de visíveis nem para a expiração.
+//
+// Bonecos por perto: `visivel:true` cria o registro "só visível" na Presence (rolê null); `procurar`
+// usa o mesmo registro e a mesma sessão. `visivel:false` (invisível) tira a pessoa da presença,
+// empurra a lista nova na hora e cancela a proposta aberta dela; a conexão continua vendo os outros
+// como um leitor. A variável BONECOS_LIGADO ("0" desliga) é o botão de emergência.
 //
 // Hibernação: o estado de cada pessoa (Presence.export) é gravado no anexo do próprio WebSocket
 // (serializeAttachment, limite de 2 KB) a cada mudança, e o construtor reconstrói a Presence
@@ -51,6 +60,8 @@ const ENTRAR_INTERVALO_MS = 2000; // no máximo 1 entrar a cada 2 s por conexão
 const RECUSA_CURTA_MS = 5000; // depois de ja_tem_proposta/indisponivel, nem pergunta à Conta por 5 s
 const MAX_TENTATIVAS_FECHAR = 20;
 const CELL_RE = /^-?\d+:-?\d+$/;
+const MAX_VISIVEIS = 500; // no máximo 500 pessoas na presença de um quadrado (custo); acima: "cheio"
+const SO_LEITURA = new Set(["posicao", "bloquear", "denunciar"]); // o que o leitor (ro) pode mandar
 
 // Id aleatório de 16 hex que identifica a conexão dentro de um encontro.
 function novaSessao() {
@@ -66,6 +77,7 @@ export class Celula {
     this.env = env;
     this.now = () => Date.now(); // trocável nos testes
     this.presence = new Presence({ now: () => this.now(), secret: env.NEARBY_SECRET });
+    this.maxVisiveis = MAX_VISIVEIS; // trocável nos testes
     this.ultimoEnvio = new Map(); // connId -> ms do último envio
     this.pendentes = new Set(); // connIds com lista nova esperando o intervalo
     this.timer = null;
@@ -131,6 +143,9 @@ export class Celula {
     const enc = request.headers.get("x-rumo-enc");
     if (enc !== null && !ID_ENCONTRO_RE.test(enc)) return new Response("encontro inválido", { status: 400 });
     const cell = request.headers.get("x-rumo-cell");
+    const ro = request.headers.get("x-rumo-ro") === "1";
+    const veic = request.headers.get("x-rumo-veic") === "c" ? "carro" : "moto";
+    if (ro && enc !== null) return new Response("leitura inválida", { status: 400 });
 
     const { 0: cliente, 1: servidor } = new WebSocketPair();
     this.ctx.acceptWebSocket(servidor);
@@ -146,6 +161,10 @@ export class Celula {
       lim: null, // limites de taxa e última recusa da Conta (propostaAte, entrarAte, recusaAte, recusaCodigo)
       visto: this.now(),
       ultima: null, // última posição aceita (conexão sem Presence)
+      veic, // "moto" ou "carro": o tipo desta Celula
+      ro, // leitor do tipo oposto: só olha
+      invisivel: false, // mandou visivel:false: olha como um leitor, sem publicar
+      leitura: null, // posição de quem só olha (leitor ou invisível): { lat, lon }; nunca enviada
     });
     const connId = servidor.deserializeAttachment().connId;
     await this.carregarBloqueios(connId, uid);
@@ -176,19 +195,25 @@ export class Celula {
     if (this.susp.get(a.connId)?.suspenso) {
       // Suspensa: perde a presença e o encontro, e não procura, propõe nem entra. Só ela recebe o erro.
       await this.tirarSuspenso(ws, a);
-      if (["procurar", "proposta", "entrar", "amigo"].includes(msg.t)) return this.erro(ws, "suspenso");
+      if (["procurar", "proposta", "entrar", "amigo", "visivel"].includes(msg.t)) return this.erro(ws, "suspenso");
       a = ws.deserializeAttachment() ?? a;
+      if ((a.ro || a.invisivel) && msg.t === "posicao") return this.erro(ws, "suspenso");
     }
+    if (a.ro && !SO_LEITURA.has(msg.t)) return this.erro(ws, "somente_leitura");
 
     if (msg.t === "procurar") {
-      this.presence.join(a.connId, a.uid, msg);
+      if (a.invisivel) return this.erro(ws, "invisivel"); // procurar rolê exige estar visível
+      this.presence.join(a.connId, a.uid, msg, a.veic);
       this.guardar(ws, a);
       this.mudou();
     } else if (msg.t === "parar") {
-      this.presence.leave(a.connId);
+      // Quem está visível continua como boneco; quem só procurava (cliente antigo) sai.
+      const fica = this.presence.parar(a.connId);
       this.guardar(ws, a);
-      this.enviar(ws, []);
+      if (!fica && !a.invisivel) this.enviar(ws, []);
       this.mudou();
+    } else if (msg.t === "visivel") {
+      await this.visivel(ws, a, msg);
     } else if (msg.t === "posicao") {
       await this.posicao(ws, a, msg);
     } else if (msg.t === "proposta") {
@@ -211,6 +236,7 @@ export class Celula {
   }
 
   async posicao(ws, a, msg) {
+    const olha = a.ro || a.invisivel; // leitor ou invisível: a posição só serve para a lista dela
     if (this.presence.pessoas.has(a.connId)) {
       try {
         // Posição antes do piso de 10 s é ignorada em silêncio (sem guardar nem notificar).
@@ -219,14 +245,16 @@ export class Celula {
         if (e.message === "posição implausível") return this.erro(ws, "posicao_implausivel");
         throw e;
       }
-    } else if (a.encId) {
-      // Conexão extra do encontro: sem Presence, as mesmas regras de piso e plausibilidade.
+    } else if (a.encId || olha) {
+      if (a.ro && !this.bonecosLigados()) return this.erro(ws, "indisponivel");
+      // Conexão extra do encontro ou quem só olha: sem Presence, as mesmas regras de piso e plausibilidade.
       try {
         if (!this.aceitarPosicao(a, msg)) return;
       } catch (e) {
         if (e.message === "posição implausível") return this.erro(ws, "posicao_implausivel");
         throw e;
       }
+      if (olha) a.leitura = { lat: msg.lat, lon: msg.lon };
     } else {
       return this.erro(ws, "nao_procurando");
     }
@@ -236,7 +264,52 @@ export class Celula {
       await this.posicaoNoEncontro(a, msg.lat, msg.lon, msg.etaMin);
       await this.finalizar();
     }
-    this.mudou();
+    if (olha && !a.encId) {
+      // Só a lista de quem olha mudou: ninguém mais precisa de lista nova.
+      this.pendentes.add(a.connId);
+      this.despachar();
+    } else {
+      this.mudou();
+    }
+  }
+
+  // BONECOS_LIGADO: padrão ligado; "0", "false", "off" ou "nao" desligam sem republicar o app.
+  bonecosLigados() {
+    const v = this.env?.BONECOS_LIGADO;
+    if (v === undefined || v === null) return true;
+    return !["0", "false", "off", "nao", "não"].includes(String(v).trim().toLowerCase());
+  }
+
+  // `visivel:true` liga o boneco (limite de 500 por quadrado, kill switch). `visivel:false` tira a
+  // pessoa da presença na hora (para a busca de rolê e cancela a proposta aberta dela) e a conexão
+  // continua vendo os outros a partir da última posição. Num encontro em andamento ela continua
+  // vista pelos participantes (a posição do encontro segue pela conexão) até ele acabar.
+  async visivel(ws, a, msg) {
+    if (msg.v) {
+      if (!this.bonecosLigados()) return this.erro(ws, "indisponivel");
+      if (!this.presence.pessoas.has(a.connId) && this.presence.contarAtivos() >= this.maxVisiveis) {
+        return this.erro(ws, "cheio");
+      }
+      this.presence.visivel(a.connId, a.uid, a.veic);
+      a.invisivel = false;
+      a.leitura = null;
+      this.guardar(ws, a);
+      this.mudou();
+      return;
+    }
+    const eu = this.presence.pessoas.get(a.connId);
+    this.presence.leave(a.connId);
+    a.invisivel = true;
+    if (eu?.pos) {
+      a.leitura = { lat: eu.pos.lat, lon: eu.pos.lon };
+      a.ultima = { lat: eu.pos.lat, lon: eu.pos.lon, t: eu.posEm }; // mantém o piso e a plausibilidade
+    }
+    this.guardar(ws, a);
+    if (a.encId) {
+      const enc = this.enc.encontros.get(a.encId);
+      if (enc && this.donos.get(a.encId) === a.uid && enc.participantes.size <= 1) await this.cancelar(ws, a);
+    }
+    this.mudou(true); // a remoção não espera o intervalo de 2 s
   }
 
   // Piso de 10 s, velocidade e salto implausíveis (igual à Presence), para quem não tem Presence.
@@ -279,7 +352,7 @@ export class Celula {
     // Só o quadrado do ponto marcado é dono do encontro.
     if (!a.cell || cellId(msg.lat, msg.lon) !== a.cell) return this.erro(ws, "ponto_invalido");
     const eu = this.presence.pessoas.get(a.connId);
-    if (!eu) return this.erro(ws, "nao_procurando"); // a proposta leva as preferências de quem procura
+    if (!eu?.rolê) return this.erro(ws, "nao_procurando"); // a proposta leva as preferências de quem procura
     if (a.encId) return this.erro(ws, this.donos.get(a.encId) === a.uid ? "ja_tem_proposta" : "ja_em_encontro");
 
     // Sem chamar a Conta: recusa recente guardada na conexão e no máximo 1 proposta a cada 5 s.
@@ -547,7 +620,7 @@ export class Celula {
   mudou(imediato = false) {
     for (const ws of this.ctx.getWebSockets()) {
       const a = ws.deserializeAttachment();
-      if (a?.presence || a?.encId) {
+      if (a?.presence || a?.encId || a?.ro || a?.invisivel) {
         this.pendentes.add(a.connId);
         if (imediato) this.ultimoEnvio.delete(a.connId);
       }
@@ -559,12 +632,17 @@ export class Celula {
     const agora = this.now();
     // encontro -> uids de quem está nele, montado uma vez por rodada de envio
     const uidsPorEnc = new Map();
+    const emEncontro = new Set(); // conexões num encontro: não somem do mapa por estarem paradas
     if (this.pendentes.size > 0) {
       for (const ws of this.ctx.getWebSockets()) {
         const o = ws.deserializeAttachment();
-        if (o?.encId) uidsPorEnc.set(o.encId, [...(uidsPorEnc.get(o.encId) ?? []), o.uid]);
+        if (o?.encId) {
+          uidsPorEnc.set(o.encId, [...(uidsPorEnc.get(o.encId) ?? []), o.uid]);
+          emEncontro.add(o.connId);
+        }
       }
     }
+    const opts = { isento: (id) => emEncontro.has(id), ligado: this.bonecosLigados() };
     let espera = null;
     for (const connId of [...this.pendentes]) {
       const falta = (this.ultimoEnvio.get(connId) ?? -Infinity) + INTERVALO_MIN_ENVIO_MS - agora;
@@ -574,15 +652,28 @@ export class Celula {
         const ws = this.socketDe(connId);
         if (!ws) continue;
         const a = ws.deserializeAttachment();
+        let pedido = null;
         if (a.presence) {
-          this.presence
-            .neighborsFor(connId, (uid) => this.oculto(connId, uid))
+          pedido = this.presence.neighborsFor(connId, (uid) => this.oculto(connId, uid), opts);
+          this.enviarSeMudou(ws, connId, "propostas", { t: "propostas", lista: this.propostasPara(connId, a, uidsPorEnc) });
+        } else if (a.ro || a.invisivel) {
+          // Quem só olha: leitor do tipo oposto (sem anel) ou invisível. Suspenso e leitor com os
+          // bonecos desligados não recebem ninguém.
+          const nada = this.susp.get(connId)?.suspenso || (a.ro && !opts.ligado);
+          pedido = nada
+            ? Promise.resolve([])
+            : this.presence.listaPara(
+                { connId, uid: a.uid, pos: a.leitura, rolê: null, completo: true },
+                { ...opts, oculta: (uid) => this.oculto(connId, uid) },
+              );
+        }
+        if (pedido) {
+          Promise.resolve(pedido)
             .then((lista) => {
               const w = this.socketDe(connId);
               if (w) this.enviar(w, lista);
             })
             .catch((e) => console.error("falha ao montar a lista de vizinhos", e));
-          this.enviarSeMudou(ws, connId, "propostas", { t: "propostas", lista: this.propostasPara(connId, a, uidsPorEnc) });
         }
         this.enviarEncontro(ws, a);
       } else if (espera === null || falta < espera) {
@@ -603,7 +694,7 @@ export class Celula {
   // público). Nunca leva o id de quem propôs.
   propostasPara(connId, a, uidsPorEnc) {
     const eu = this.presence.pessoas.get(connId);
-    if (!eu?.pos) return [];
+    if (!eu?.pos || !eu.rolê) return []; // só visível: não procura, não vê propostas
     const raioM = eu.rolê.raioKm * 1000;
     const lista = [];
     for (const enc of this.enc.encontros.values()) {
@@ -1050,7 +1141,7 @@ export class Celula {
         return this.ok(ws, "denuncia");
       }
       reservou = true;
-      // 2) grava na Conta do denunciado, com a posição já desviada (200 a 400 m)
+      // 2) grava na Conta do denunciado, com a posição já desviada (50 a 100 m)
       let q = "";
       if (alvo.pos) {
         const dia = new Date(this.now()).toISOString().slice(0, 10);

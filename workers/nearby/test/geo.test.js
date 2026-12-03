@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cellId, cellsInRadius, distanceM, fuzzOffset, applyOffset } from '../src/geo.js';
+import { cellId, cellsInRadius, distanceM, fuzzOffset, applyOffset, ocultarParado } from '../src/geo.js';
 
 test('cellId usa o piso de latitude e longitude', () => {
   assert.equal(cellId(-20.31, -40.31), '-21:-41');
@@ -36,12 +36,73 @@ test('fuzzOffset é determinístico por uid, dia e segredo', async () => {
   assert.notDeepEqual(a, c);
 });
 
-test('fuzzOffset tem módulo entre 200 e 400 m para 200 uids', async () => {
+// Bonecos por perto: um único desvio de 50 a 100 m por pessoa e por dia (antes 200 a 400 m).
+test('fuzzOffset tem módulo entre 50 e 100 m para 200 uids', async () => {
+  let menor = Infinity;
+  let maior = -Infinity;
   for (let i = 0; i < 200; i++) {
     const { eastM, northM } = await fuzzOffset(`uid-${i}`, '2026-11-11', 'segredo');
     const m = Math.sqrt(eastM ** 2 + northM ** 2);
-    assert.ok(m >= 200 - 1e-6 && m <= 400 + 1e-6, `módulo ${m}`);
+    assert.ok(m >= 50 - 1e-6 && m <= 100 + 1e-6, `módulo ${m}`);
+    menor = Math.min(menor, m);
+    maior = Math.max(maior, m);
   }
+  // Ocupa a faixa toda (não ficou preso num valor fixo).
+  assert.ok(menor < 60 && maior > 90, `faixa ${menor}..${maior}`);
+});
+
+test('fuzzOffset é estável por (uid, dia) e muda entre dias para a maioria dos uids', async () => {
+  let mudou = 0;
+  for (let i = 0; i < 50; i++) {
+    const a1 = await fuzzOffset(`u${i}`, '2026-12-03', 'segredo');
+    const a2 = await fuzzOffset(`u${i}`, '2026-12-03', 'segredo');
+    assert.deepEqual(a1, a2);
+    const b = await fuzzOffset(`u${i}`, '2026-12-04', 'segredo');
+    if (a1.eastM !== b.eastM || a1.northM !== b.northM) mudou++;
+  }
+  assert.equal(mudou, 50);
+});
+
+// Parado: deslocamento real menor que 30 m em 5 min esconde a pessoa.
+const P0 = { lat: -20.3, lon: -40.3 };
+const aNorte = (m) => ({ lat: P0.lat + m / 111320, lon: P0.lon });
+const T0 = Date.parse('2026-12-03T12:00:00Z');
+
+test('ocultarParado: 29 m em 5 min some; 31 m não', () => {
+  assert.equal(ocultarParado([{ ...P0, t: T0 }, { ...aNorte(29), t: T0 + 300_000 }], T0 + 300_000), true);
+  assert.equal(ocultarParado([{ ...P0, t: T0 }, { ...aNorte(31), t: T0 + 300_000 }], T0 + 300_000), false);
+});
+
+test('ocultarParado: menos de 5 min de histórico nunca esconde', () => {
+  assert.equal(ocultarParado([], T0), false);
+  assert.equal(ocultarParado([{ ...P0, t: T0 }], T0 + 299_000), false);
+  assert.equal(ocultarParado([{ ...P0, t: T0 }, { ...P0, t: T0 + 200_000 }], T0 + 299_999), false);
+  assert.equal(ocultarParado([{ ...P0, t: T0 }], T0 + 300_000), true);
+});
+
+test('ocultarParado: tremor do GPS abaixo de 30 m continua escondido; voltar a andar reaparece', () => {
+  const h = [
+    { ...P0, t: T0 },
+    { ...aNorte(12), t: T0 + 60_000 },
+    { ...aNorte(-10), t: T0 + 120_000 },
+    { ...aNorte(20), t: T0 + 240_000 },
+    { ...aNorte(5), t: T0 + 300_000 },
+  ];
+  assert.equal(ocultarParado(h, T0 + 300_000), true);
+  assert.equal(ocultarParado([...h, { ...aNorte(40), t: T0 + 310_000 }], T0 + 310_000), false);
+});
+
+test('ocultarParado: só olha os últimos 5 min (a âncora é a última posição de 5 min atrás)', () => {
+  // Andou muito antes, está parado há 5 min: some.
+  const h = [
+    { ...aNorte(-5000), t: T0 - 600_000 },
+    { ...P0, t: T0 },
+    { ...aNorte(10), t: T0 + 150_000 },
+    { ...aNorte(3), t: T0 + 300_000 },
+  ];
+  assert.equal(ocultarParado(h, T0 + 300_000), true);
+  // Ainda dentro dos 5 min desde que parou: não some.
+  assert.equal(ocultarParado(h.slice(0, 3), T0 + 200_000), false);
 });
 
 test('applyOffset converte metros em graus', () => {

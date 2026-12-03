@@ -7,6 +7,9 @@ workers_dev = true
 # Os segredos NEARBY_SECRET e ADMIN_TOKEN entram pelo workflow de deploy.
 [vars]
 FIREBASE_PROJECT_ID = "rumo-nov"
+# Bonecos por perto: "1" liga; "0" desliga na hora, sem republicar o app (visivel responde
+# "indisponivel" e os bonecos somem das listas; o Rolê por perto continua como antes).
+BONECOS_LIGADO = "1"
 
 # Durable Objects: uma Celula por quadrado de 1° x 1°, uma Conta por pessoa e um Avisos
 # (avisos da comunidade) por quadrado de 1° x 1°.

@@ -148,3 +148,11 @@ test("cancelar e sair são mensagens vazias; entrar exige id no formato do servi
     bad({ t: "entrar", id });
   }
 });
+
+test("visivel: só booleano em v; qualquer outra coisa é recusada", () => {
+  assert.deepEqual(ok({ t: "visivel", v: true }), { t: "visivel", v: true });
+  assert.deepEqual(ok({ t: "visivel", v: false, uid: "x" }), { t: "visivel", v: false });
+  for (const v of [1, 0, "true", "false", null, undefined, [], {}]) bad({ t: "visivel", v });
+  bad({ t: "visivel" });
+  bad('{"t":"visivel","v":tru}');
+});

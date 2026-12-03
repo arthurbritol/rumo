@@ -64,7 +64,7 @@ describe("bloqueio na Celula", { timeout: 20000 }, () => {
 
     // A escolhe B pela sessão que enxerga (a de menor lat é a mais perto de A: B).
     const bSess = lista(a).find((v) => Math.abs(v.lat - (BASE.lat + 0.001)) < 0.0045).sessao;
-    // Desvio de até 400 m pode confundir B e C (111 m de distância): pega por exclusão testando.
+    // Desvio de até 100 m pode confundir B e C (111 m de distância): pega por exclusão testando.
     const alvo = lista(a).map((v) => v.sessao);
     expect(alvo).toContain(bSess);
 
@@ -253,10 +253,11 @@ describe("denúncia na Celula", { timeout: 20000 }, () => {
     expect(lst.length).toBe(1);
     expect(lst[0]).toMatchObject({ por: uA, motivo: "comportamento" });
     expect(Number.isFinite(lst[0].lat) && Number.isFinite(lst[0].lon)).toBe(true);
-    // Posição desviada (200 a 400 m da real, com a margem do desvio de arredondamento).
+    // Posição desviada (50 a 100 m da real desde os bonecos por perto, antes 200 a 400 m; com a
+    // margem do desvio de arredondamento).
     const dM = Math.hypot((lst[0].lat - (BASE.lat + 0.001)) * 111320, (lst[0].lon - BASE.lon) * 111320 * Math.cos((BASE.lat * Math.PI) / 180));
-    expect(dM).toBeGreaterThan(150);
-    expect(dM).toBeLessThan(450);
+    expect(dM).toBeGreaterThan(45);
+    expect(dM).toBeLessThan(105);
     for (const x of [a, b]) {
       const todo = JSON.stringify(x.recebidas);
       expect(todo).not.toContain("uid-");

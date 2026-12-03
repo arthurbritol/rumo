@@ -1,6 +1,6 @@
 # Rolê por perto
 
-O "Rolê por perto" mostra, em tempo quase real, outros motociclistas do Rumo que estão por perto procurando o mesmo tipo de rolê (ritmo, distância e parada que combinam), **sem revelar quem são nem onde estão de verdade**: cada pessoa aparece só com um id aleatório de sessão e uma posição com desvio de 200 a 400 m. Dá para propor um ponto de encontro, entrar na proposta de outra pessoa, bloquear e denunciar, e virar amigo depois do encontro (se os dois quiserem).
+O "Rolê por perto" mostra, em tempo quase real, outros motociclistas do Rumo que estão por perto procurando o mesmo tipo de rolê (ritmo, distância e parada que combinam), **sem revelar quem são nem onde estão de verdade**: cada pessoa aparece só com um id aleatório de sessão e uma posição com desvio de 50 a 100 m. Dá para propor um ponto de encontro, entrar na proposta de outra pessoa, bloquear e denunciar, e virar amigo depois do encontro (se os dois quiserem).
 
 O servidor é um Cloudflare Worker com Durable Objects (pasta `workers/nearby`). O app abre uma conexão WebSocket por quadrado de 1° x 1° que o raio escolhido toca. Documentos relacionados: [spec](superpowers/specs/2026-11-11-role-por-perto-design.md), [roteiro de testes com aparelhos](TESTES-MANUAIS-ROLE-POR-PERTO.md), [conferência da lista "está pronto"](ROLE-POR-PERTO-PRONTO.md).
 
@@ -38,7 +38,8 @@ Mensagens JSON, uma conexão por quadrado. Limite de 2 KB por mensagem; qualquer
 | Do app para o servidor | Campos | Para quê |
 |---|---|---|
 | `procurar` | `ritmo`, `distancia`, `parada`, `raioKm` (5 a 20) | liga a busca |
-| `parar` | | desliga a busca |
+| `parar` | | desliga a busca (quem está visível continua como boneco) |
+| `visivel` | `v` (booleano) | liga (`true`) ou desliga (`false`, "invisível") o boneco; ver [Bonecos por perto](#bonecos-por-perto) |
 | `posicao` | `lat`, `lon`, `rumo`, `vel`, `distKm`, `etaMin` | posição real; vira posição aproximada para os vizinhos |
 | `proposta` | `lat`, `lon`, `vagas` (2 a 8) | propõe um encontro no ponto (quadrado do ponto) |
 | `cancelar` / `entrar {id}` / `sair` | | gerencia a participação |
@@ -47,14 +48,14 @@ Mensagens JSON, uma conexão por quadrado. Limite de 2 KB por mensagem; qualquer
 
 | Do servidor para o app | Conteúdo |
 |---|---|
-| `vizinhos` | lista de `{sessao, lat, lon, rumo, ritmo, distancia, parada, combina}` (posição aproximada) |
+| `vizinhos` | lista de `{sessao, lat, lon, rumo, veiculo, procurando, combina}` (posição aproximada; rumo arredondado a 10°); quem procura rolê leva também `ritmo`, `distancia`, `parada` |
 | `propostas` | propostas abertas no raio: ponto, vagas livres e total, preferências, `combina`; nunca quem propôs |
 | `encontro` | ponto, vagas livres, `eu` e participantes (ids opacos; posição aproximada, real a menos de 1 km do ponto; distância e tempo) |
 | `fim` | motivo: chegaram, cancelado, expirou, ninguém chegou, saiu |
 | `amigo_confirmado` | `uid` do outro, só quando os dois marcaram |
-| `erro` | `codigo`: por exemplo `mensagem_invalida`, `nao_procurando`, `posicao_implausivel`, `cheio`, `espera`, `ja_tem_proposta`, `ja_em_encontro`, `ponto_invalido`, `inexistente`, `limite`, `suspenso`, `indisponivel` |
+| `erro` | `codigo`: por exemplo `mensagem_invalida`, `nao_procurando`, `posicao_implausivel`, `cheio`, `espera`, `ja_tem_proposta`, `ja_em_encontro`, `ponto_invalido`, `inexistente`, `limite`, `suspenso`, `indisponivel`, `somente_leitura`, `invisivel` |
 
-Conexão: `GET /ws?cell=<lat>:<lon>&t=<ID token>` (e `&enc=<id>` para a conexão extra de um encontro). Respostas: 401 sem token ou token inválido, 404 quadrado malformado ou fora do Brasil, 426 sem `Upgrade`, 500 `server not configured`. O token vale 1 h: o app renova e reconecta; o servidor fecha a conexão que passar do `exp` (com tolerância de 300 s para relógio errado).
+Conexão: `GET /ws?cell=<lat>:<lon>[&v=m|c][&ro=1]&t=<ID token>` (e `&enc=<id>` para a conexão extra de um encontro; `ro=1` é o leitor do tipo oposto dos bonecos, exige `v` explícito e não combina com `enc`: 400). Respostas: 401 sem token ou token inválido, 404 quadrado malformado ou fora do Brasil, 426 sem `Upgrade`, 500 `server not configured`. O token vale 1 h: o app renova e reconecta; o servidor fecha a conexão que passar do `exp` (com tolerância de 300 s para relógio errado).
 
 ## Decisões e por que o Firestore não serve
 
@@ -65,7 +66,7 @@ Outras decisões:
 - **Quadrados de 1° x 1°, um Durable Object por quadrado**: um raio de até 20 km toca no máximo 4 quadrados (1 na maioria dos casos). Escala acrescentando quadrados, sem reescrever.
 - **Estado global por pessoa numa Conta por `uid`**: espera, bloqueios e suspensão valem em qualquer quadrado.
 - **Cada encontro vive na Celula do quadrado do ponto**; os participantes abrem uma conexão extra para ela.
-- **Posição aproximada**: desvio de 200 a 400 m calculado por HMAC do `uid`, da data e de um segredo do servidor, estável por pessoa e por dia (ligar e desligar não dá desvios diferentes para tirar a média).
+- **Posição aproximada**: desvio de 50 a 100 m (até a Tarefa 1 dos bonecos era de 200 a 400 m; hoje é um único desvio por pessoa) calculado por HMAC do `uid`, da data e de um segredo do servidor, estável por pessoa e por dia (ligar e desligar não dá desvios diferentes para tirar a média).
 - **Posição real só a menos de 1 km do ponto**, dentro do encontro, e só enquanto ele durar.
 - **Servidor decide a chegada** (menos de 100 m do ponto) e rejeita posição com velocidade acima de 250 km/h ou salto de mais de 50 km em menos de 60 s.
 - **Sem notificação com o app fechado** e sem permissão de localização em segundo plano: o app usa o serviço em primeiro plano que já existia.
@@ -134,7 +135,7 @@ Uma execução anterior com a mesma configuração (antes de eu corrigir um erro
 | Ameaça | O que o sistema faz | Limite / o que não impede |
 |---|---|---|
 | **Posição falsa (GPS falso)** | O servidor rejeita velocidade acima de 250 km/h e saltos impossíveis, e decide a chegada pela posição enviada | **Não impede** quem usa um app de GPS falso: a posição é a que o celular informa. Quem finge estar no ponto pode "chegar" sem estar lá. Fica registrado como limitação desta versão |
-| **Descobrir a posição real de desconhecidos** | O servidor só envia posição aproximada (desvio de 200 a 400 m, estável por pessoa e por dia); a posição real só vai a participantes de encontro a menos de 1 km do ponto; o raio compara a posição real de quem pergunta com a aproximada do alvo, então sondar a borda só revela o que já é público | Quem entra num encontro e chega a menos de 1 km de alguém vê a posição real dela, que também revela o desvio do dia dessa pessoa |
+| **Descobrir a posição real de desconhecidos** | O servidor só envia posição aproximada (desvio de 50 a 100 m, estável por pessoa e por dia); a posição real só vai a participantes de encontro a menos de 1 km do ponto; o raio compara a posição real de quem pergunta com a aproximada do alvo, então sondar a borda só revela o que já é público | Quem entra num encontro e chega a menos de 1 km de alguém vê a posição real dela, que também revela o desvio do dia dessa pessoa |
 | **Seguir alguém (repetição)** | Desvio estável por `uid` e dia (a média de várias leituras não melhora a precisão); 1 proposta aberta por pessoa; espera de 5 min depois de recusa, expiração ou cancelamento, aplicada por `uid` (ligar e desligar não zera); limite de taxa por conexão; piso de 10 s entre posições | **Reduz, não elimina**: uma pessoa determinada ainda pode combinar propostas e encontros com paciência |
 | **Identificar a pessoa** | O servidor nunca envia `uid`, nome, modelo nem e-mail; sessões aleatórias novas a cada vez que liga; o `uid` só é entregue quando as duas pessoas marcam "quero ser amigo" | Quem marca amizade de volta aceita ser identificado por essa pessoa |
 | **Assédio** | Bloquear (simétrico: some para os dois, não revela quem bloqueou) e denunciar sem saber quem é, também depois do encontro (24 h); a Conta registra denunciante, denunciado, motivo e posição aproximada | Não há tela para desbloquear nesta versão; o dono lê as denúncias pela rota `/admin/denuncias` (sem painel) |
@@ -147,15 +148,43 @@ Uma execução anterior com a mesma configuração (antes de eu corrigir um erro
 ## Como foi testado
 
 - **Unitários (Node, `npm test`)**: geometria e desvio, verificação do ID token, protocolo, "combina", presença, máquina de estados dos encontros, `Conta` (bloqueios, denúncias, amigos, suspensão) e rotas do dono.
-- **Integração (`npm run test:int`)**: Durable Objects de verdade no workerd (`@cloudflare/vitest-pool-workers`), com WebSockets reais: privacidade (nenhuma mensagem contém `uid`), expiração por falta de sinal e por `exp` do token, hibernação, encontros (vaga única disputada, entrada por conexão extra, cancelar, sair, expirar), bloqueios e denúncias, marcas de amizade e suspensão.
+- **Integração (`npm run test:int`)**: Durable Objects de verdade no workerd (`@cloudflare/vitest-pool-workers`), com WebSockets reais: privacidade (nenhuma mensagem contém `uid`), expiração por falta de sinal e por `exp` do token, hibernação, encontros (vaga única disputada, entrada por conexão extra, cancelar, sair, expirar), bloqueios e denúncias, marcas de amizade, suspensão e bonecos por perto (`test/int/celula.visivel.int.test.js`: moto e carro pelo leitor `ro`, invisível na hora, limite de 500, kill switch, cliente antigo).
 - **App**: testes de JVM do `sync-core` (estado, mapeamento, quadrados) e do `app` (cliente WebSocket com servidor falso, ViewModel, reconexão).
 - **Carga**: `loadtest/simulate.js`, descrito acima.
 - **Aparelhos reais**: o roteiro [TESTES-MANUAIS-ROLE-POR-PERTO.md](TESTES-MANUAIS-ROLE-POR-PERTO.md) (cenários 1 a 10) ainda precisa ser executado pelo dono com dois ou mais aparelhos; nada do lado do app foi visto em tela por quem escreveu o código.
 
+## Bonecos por perto
+
+Qualquer pessoa logada com o app aberto no mapa ou em navegação aparece para quem está por perto como um **boneco anônimo** (tipo de veículo, posição desviada e rumo), com opção de ficar invisível. Reaproveita esta mesma infraestrutura; desenho em [superpowers/specs/2026-12-03-bonecos-por-perto-design.md](superpowers/specs/2026-12-03-bonecos-por-perto-design.md). Esta seção descreve o servidor (Tarefa 1); o app vem nas tarefas seguintes.
+
+**Protocolo.**
+
+- `visivel {v:true}`: cria o registro "só visível" na presença da Celula do quadrado e do tipo de veículo da pessoa (registro de presença com `rolê = null`). Depois disso a pessoa manda `posicao` como quem procura (15 s andando, 30 s devagar; o piso de 10 s e a rejeição acima de 250 km/h continuam). `procurar` usa o **mesmo registro e a mesma sessão** (uma pessoa = um id de sessão, trocado a cada conexão); `parar` volta a só visível.
+- `visivel {v:false}` ("invisível"): tira a pessoa da presença na hora e **empurra a lista nova a todos sem esperar o intervalo de 2 s**; para a busca de rolê e cancela a proposta aberta dela (sem participantes). A conexão continua **vendo os outros** (a posição que ela manda passa a servir só para a lista dela, nunca é publicada) e `procurar` responde `erro invisivel`. Num encontro em andamento ela continua vista pelos participantes até ele acabar.
+- Erros de `visivel`: `indisponivel` (bonecos desligados), `cheio` (já há 500 pessoas na presença do quadrado), `suspenso` (conta suspensa).
+- **Leitor do tipo oposto**: `GET /ws?cell=...&v=<tipo oposto>&ro=1&t=...`. Moto e carro têm Celulas separadas; cada pessoa publica na do seu tipo e lê a do outro por esta conexão. O leitor só manda `posicao` (a posição de quem olha), `bloquear` e `denunciar` (o resto: `erro somente_leitura`), não entra na presença, não conta para o limite de 500 nem para a expiração, e recebe os bonecos sem anel (`combina:false`). Quadrados: a pessoa publica no quadrado onde está e lê de todos os quadrados que o raio de 5 km toca (no máximo 4), dos dois tipos.
+- **Lista `vizinhos`** de quem está visível ou é leitor: até **5 km** (quem procura rolê continua vendo quem procura até o raio do rolê, 5 a 20 km), no máximo **60**, os mais próximos primeiro, no máximo 1 lista a cada 2 s por conexão (exceto a remoção de quem ficou invisível e os bloqueios). Cada item: `{sessao, lat, lon, rumo, veiculo: "moto"|"carro", procurando, combina}`; quem procura aparece **uma vez**, com `procurando:true` (e `ritmo`, `distancia`, `parada`). `combina` só é `true` entre duas pessoas do mesmo tipo que procuram rolê e combinam.
+- **Cliente antigo** (`v=m`/sem `v`, sem `ro` e sem `visivel`): igual a antes; recebe só quem procura rolê, no raio do rolê (os campos novos `veiculo` e `procurando` vêm a mais).
+
+**Privacidade.**
+
+- Um único desvio de **50 a 100 m** por pessoa e por dia (HMAC do `uid`, da data e de `NEARBY_SECRET`), o mesmo para boneco, rolê e encontro; a rota de encontro continua mostrando a real só a menos de 1 km do ponto.
+- O raio de 5 km, o corte em 60 e a ordem usam a **posição desviada** do alvo comparada com a real de quem pergunta (com a margem `MARGEM_DESVIO_M` de 150 m só para descartar quem está claramente longe): um alvo a 4,95 km reais mas a 5,05 km desviado não aparece, e sondar a borda só revela a posição desviada, que já é pública.
+- **Parado**: se a posição real se deslocou menos de 30 m nos últimos 5 min, a pessoa some da lista dos outros até voltar a andar (evita mostrar onde alguém parou, por exemplo em casa). Quem procura rolê ou está num encontro não some. O motivo nunca vai ao cliente. O histórico curto para essa regra (amostras a cada 20 s, ~5 min) fica só em memória e no anexo do socket, como a posição real.
+- Nunca vai ao cliente: `uid`, nome, velocidade, histórico, posição real. Bloqueios valem para os bonecos nos dois sentidos (também para o leitor) e suspensão tira a pessoa da presença; o leitor suspenso não recebe ninguém. `bloquear`/`denunciar` aceitam a sessão de quem está só visível.
+- Quem está só visível e fica 2 min sem mandar posição some das listas (não é desconectado: volta com a próxima posição); quem procura rolê continua sendo desconectado pelo alarme como antes.
+
+**Limites e kill switch.**
+
+- No máximo **500** pessoas com sinal na presença de cada Celula (quadrado e tipo de veículo); a 501ª recebe `erro cheio` (o app deve mostrar "muitas pessoas na região"). Quem só procura rolê pelo app antigo não é barrado.
+- Variável do Worker **`BONECOS_LIGADO`** (`wrangler.toml`, `[vars]`, padrão `"1"`). Com `"0"` (ou `false`/`off`/`nao`), sem republicar o app: `visivel:true` responde `indisponivel`, os bonecos somem das listas (quem procura rolê continua aparecendo como antes) e o leitor `ro` responde `indisponivel` e recebe lista vazia. Para desligar: mudar a variável no painel da Cloudflare (ou no `wrangler.toml` e publicar o Worker).
+
+**Custo (estimativa, não medida).** Cada `posicao` do celular é uma mensagem cobrada (20 = 1 requisição); as listas devolvidas não são cobradas, mas custam CPU e banda do Durable Object (cresce com N² por quadrado; o limite de 500 e o corte de 60 seguram o pior caso). Por pessoa visível andando: 4 posições por minuto (15 s) na conexão própria mais as do leitor do tipo oposto; com 30 s devagar, metade. Exemplo: 300 pessoas visíveis 1 h por dia a 15 s, com o leitor também mandando posição: 300 x 60 x 4 x 2 = 144.000 mensagens = **7.200 requisições por dia** (7,2% do limite de 100.000), mais aberturas e alarmes. Perto de uma esquina de quadrados a pessoa abre até 1 + 3 + 4 conexões (no meio do quadrado, 1 + 1). O teste de carga acima ainda não exercita os bonecos: medir antes de crescer.
+
 ## Endpoints
 
 - `GET /health`: responde `200 ok`.
-- `GET /ws?cell=<id>&t=<token>` (com `Upgrade: websocket`; opcional `&enc=<id>`): descrito acima.
+- `GET /ws?cell=<id>[&v=m|c][&ro=1]&t=<token>` (com `Upgrade: websocket`; opcional `&enc=<id>`): descrito acima.
 - `GET /admin/denuncias[?uid=<uid>]` e `POST /admin/suspensao?uid=<uid>&acao=tirar|por`, com `Authorization: Bearer <ADMIN_TOKEN>`: rotas do dono, nunca usadas pelo app.
 - `GET /avisos`, `POST /avisos` e `POST /avisos/<id>/voto`: avisos da comunidade, descritos abaixo.
 
