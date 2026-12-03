@@ -321,8 +321,8 @@ test("alvos montados uma vez servem a vários espectadores com o mesmo resultado
     const eu = p.pessoas.get(id);
     const viewer = { connId: id, uid: eu.uid, pos: eu.pos, rolê: eu.rolê, completo: eu.vis };
     assert.deepEqual(p.listaDe(viewer, alvos), await p.neighborsFor(id));
+    assert.equal(JSON.stringify(p.listaDe(viewer, alvos)).includes("uid-"), false);
   }
-  assert.equal(JSON.stringify(alvos.map((x) => x.item ?? null)).includes("uid"), false);
 });
 
 test("histórico do parado fica pequeno (anexo do WebSocket tem 2 KB)", () => {

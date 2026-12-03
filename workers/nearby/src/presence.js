@@ -168,6 +168,7 @@ export class Presence {
     return d;
   }
 
+  // Auxiliar de teste: a Celula usa alvos() + listaDe() (alvos montados uma vez por rodada).
   // Lista de quem está por perto de uma conexão da presença (procurando ou visível).
   // `oculta(uid)` (opcional): true para quem não deve aparecer (bloqueios, nos dois sentidos).
   // opts.isento(connId): true para quem não some parado (está num encontro).
@@ -178,6 +179,7 @@ export class Presence {
     return this.listaPara({ connId, uid: eu.uid, pos: eu.pos, rolê: eu.rolê, completo: eu.vis }, { ...opts, oculta });
   }
 
+  // Auxiliar de teste (a Celula não chama): alvos() + listaDe() para um espectador só.
   async listaPara(viewer, opts = {}) {
     if (!viewer?.pos) return [];
     return this.listaDe(viewer, await this.alvos(opts), opts);

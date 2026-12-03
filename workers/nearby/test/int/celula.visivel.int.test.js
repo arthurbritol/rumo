@@ -325,6 +325,46 @@ describe("bonecos por perto na Celula", { timeout: 30000 }, () => {
     expect(await presencas(q.moto)).toBe(1);
   });
 
+  it("repetir visivel:false nunca dá espera (no-op), mesmo sem nunca ter ficado visível", async () => {
+    const q = quadrado();
+    const a = await conectar(q.moto, unico("uid-ana"));
+    a.enviar({ t: "visivel", v: false });
+    a.enviar({ t: "visivel", v: false });
+    a.enviar({ t: "visivel", v: false });
+    await dormir(400);
+    expect(a.recebidas.some((m) => m.t === "erro")).toBe(false);
+    expect(await runInDurableObject(q.moto, (inst) => inst.ctx.getWebSockets()[0].deserializeAttachment().invisivel)).toBe(true);
+  });
+
+  it("ficar invisível cancela a proposta do dono mesmo se ele já saiu da presença", async () => {
+    const q = quadrado();
+    const a = await boneco(q.moto, unico("uid-ana"));
+    a.enviar(ROLE);
+    await dormir(200);
+    a.enviar({ t: "proposta", lat: BASE.lat, lon: BASE.lon, vagas: 3 });
+    expect(await esperar(() => a.recebidas.some((m) => m.t === "encontro"))).toBe(true);
+    await runInDurableObject(q.moto, (inst) => { for (const id of [...inst.presence.pessoas.keys()]) inst.presence.leave(id); });
+    a.enviar({ t: "visivel", v: false });
+    expect(await esperar(() => a.recebidas.some((m) => m.t === "fim" && m.motivo === "cancelado"))).toBe(true);
+    expect(await runInDurableObject(q.moto, (inst) => inst.enc.encontros.size)).toBe(0);
+    expect(await runInDurableObject(q.moto, (inst) => inst.ctx.getWebSockets()[0].deserializeAttachment().encId)).toBe(null);
+  });
+
+  it("bonecos desligados: invisível que pede visivel:true recebe indisponivel e volta a poder procurar rolê", async () => {
+    const q = quadrado();
+    const a = await conectar(q.moto, unico("uid-ana"));
+    a.enviar({ t: "visivel", v: false });
+    await dormir(200);
+    await runInDurableObject(q.moto, (inst) => { inst.env = { ...inst.env, BONECOS_LIGADO: "0" }; });
+    await avancar(q.moto, 2_100); // passa o intervalo de 2 s do `visivel`
+    a.enviar({ t: "visivel", v: true });
+    expect(await esperar(() => erro(a, "indisponivel"))).toBe(true);
+    a.enviar(ROLE);
+    await dormir(300);
+    expect(erro(a, "invisivel")).toBe(false);
+    expect(await presencas(q.moto)).toBe(1);
+  });
+
   it("cada rodada de envio monta os alvos uma vez só para todos que olham", async () => {
     const q = quadrado();
     const cs = [];

@@ -300,19 +300,27 @@ export class Celula {
   // pessoa da presença na hora (para a busca de rolê e cancela a proposta aberta dela) e a conexão
   // continua vendo os outros a partir da última posição. Num encontro em andamento ela continua
   // vista pelos participantes (a posição do encontro segue pela conexão) até ele acabar.
-  // No máximo 1 `visivel` a cada 2 s por conexão (acima disso: `espera`, nada muda), exceto a
-  // passagem de visível para invisível, que nunca espera. Repetir o estado atual não empurra lista.
+  // No máximo 1 `visivel:true` a cada 2 s por conexão (acima disso: `espera`, nada muda); a passagem
+  // para invisível nunca espera (mas conta para o próximo `visivel:true`). Repetir o estado atual
+  // não empurra lista (repetir invisível é no-op).
   async visivel(ws, a, msg) {
-    const eu = this.presence.pessoas.get(a.connId);
+    let eu = this.presence.pessoas.get(a.connId);
     const agora = this.now();
-    if (msg.v || !eu) {
+    if (msg.v) {
       const ate = this.ritmoVis.get(a.connId) ?? 0;
       if (agora < ate) return this.erro(ws, "espera", { restanteMs: ate - agora });
-    }
-    this.ritmoVis.set(a.connId, agora + VISIVEL_INTERVALO_MS);
-    if (msg.v) {
+      this.ritmoVis.set(a.connId, agora + VISIVEL_INTERVALO_MS);
       if (eu?.vis && !a.invisivel) return; // já visível: nada muda
-      if (!this.bonecosLigados()) return this.erro(ws, "indisponivel");
+      if (!this.bonecosLigados()) {
+        // Kill switch: a conexão deixa de ser "invisível" (volta a ser como um cliente sem bonecos),
+        // senão `procurar` seguiria recusado com `invisivel` e o rolê ficaria preso.
+        if (a.invisivel) {
+          a.invisivel = false;
+          a.leitura = null;
+          this.guardar(ws, a);
+        }
+        return this.erro(ws, "indisponivel");
+      }
       if (!eu && this.presence.contarAtivos() >= this.maxVisiveis) return this.erro(ws, "cheio");
       // Saindo do invisível: registro novo, com id de sessão novo (decisão: quem viu antes não liga as duas).
       this.presence.visivel(a.connId, a.uid, a.veic);
@@ -322,8 +330,18 @@ export class Celula {
       this.mudou();
       return;
     }
+    // Proposta aberta só por ela: cancela antes de tudo (também se ela já não está na presença).
+    if (a.encId) {
+      const enc = this.enc.encontros.get(a.encId);
+      if (enc && this.donos.get(a.encId) === a.uid && enc.participantes.size <= 1) {
+        await this.cancelar(ws, a);
+        a = ws.deserializeAttachment() ?? a; // o finalizar regravou o anexo (encId = null)
+        eu = this.presence.pessoas.get(a.connId);
+      }
+    }
     if (!eu) {
       if (a.invisivel) return; // já invisível: nada muda
+      this.ritmoVis.set(a.connId, agora + VISIVEL_INTERVALO_MS);
       // Nunca esteve visível nesta conexão: só passa a olhar (a lista dela, ninguém mais muda).
       a.invisivel = true;
       this.guardar(ws, a);
@@ -331,17 +349,14 @@ export class Celula {
       this.despachar();
       return;
     }
+    this.ritmoVis.set(a.connId, agora + VISIVEL_INTERVALO_MS);
     this.presence.leave(a.connId);
     a.invisivel = true;
-    if (eu?.pos) {
+    if (eu.pos) {
       a.leitura = { lat: eu.pos.lat, lon: eu.pos.lon };
       a.ultima = { lat: eu.pos.lat, lon: eu.pos.lon, t: eu.posEm }; // mantém o piso e a plausibilidade
     }
     this.guardar(ws, a);
-    if (a.encId) {
-      const enc = this.enc.encontros.get(a.encId);
-      if (enc && this.donos.get(a.encId) === a.uid && enc.participantes.size <= 1) await this.cancelar(ws, a);
-    }
     this.mudou(true); // a remoção não espera o intervalo de 2 s
   }
 
