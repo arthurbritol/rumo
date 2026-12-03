@@ -142,10 +142,17 @@ data class BotoesDoMapa(val visiveis: List<BotaoDoMapa>, val noMenuMais: List<Bo
     val temMais: Boolean get() = noMenuMais.isNotEmpty()
 }
 
-/** No máximo [maximo] alvos na coluna; passando disso o último vira "mais" e guarda o resto num mini menu. */
-fun distribuirBotoes(disponiveis: List<BotaoDoMapa>, maximo: Int = 4): BotoesDoMapa =
-    if (disponiveis.size <= maximo) BotoesDoMapa(disponiveis, emptyList())
-    else BotoesDoMapa(disponiveis.take(maximo - 1), disponiveis.drop(maximo - 1))
+/**
+ * No máximo [maximo] alvos na coluna; passando disso entra o "mais", que guarda num mini menu os últimos botões de camada.
+ * O Centralizar nunca vai para o menu: fica sempre visível, por último.
+ */
+fun distribuirBotoes(disponiveis: List<BotaoDoMapa>, maximo: Int = 4): BotoesDoMapa {
+    if (disponiveis.size <= maximo) return BotoesDoMapa(disponiveis, emptyList())
+    val fixos = disponiveis.filter { it == BotaoDoMapa.Centralizar }
+    val camadas = disponiveis - fixos.toSet()
+    val vagas = (maximo - 1 - fixos.size).coerceAtLeast(0)
+    return BotoesDoMapa(camadas.take(vagas) + fixos, camadas.drop(vagas))
+}
 
 /** O que importa para decidir onde cada bloco da tela do mapa fica. */
 data class EstadoDoMapa(

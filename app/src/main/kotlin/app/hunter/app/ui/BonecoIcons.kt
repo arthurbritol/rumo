@@ -99,7 +99,9 @@ fun bonecoBitmap(veiculo: Veiculo, anel: Boolean, escuro: Boolean, tamanhoPx: In
 
 /**
  * Seta da base, apontando para o norte em um quadrado de [tamanhoPx]: a camada a gira com o rumo em torno do centro,
- * que é o centro da base do boneco. Laranja do tema.
+ * que é o centro da base do boneco. Laranja do tema com contorno de contraste (#1B2430 no escuro, branco no claro): a
+ * camada da seta fica acima do boneco, então apontando para cima ela passa à frente do corpo e precisa se destacar do
+ * laranja do capacete e dos ombros.
  */
 fun setaBitmap(escuro: Boolean, tamanhoPx: Int): Bitmap {
     val lado = tamanhoPx.coerceAtLeast(2)
@@ -110,13 +112,19 @@ fun setaBitmap(escuro: Boolean, tamanhoPx: Int): Bitmap {
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
     p.style = Paint.Style.FILL
     p.color = if (escuro) 0xFFF08A3C.toInt() else 0xFFD9692A.toInt()
-    // Ponta 14 acima do centro, base 4 abaixo, meia largura 10 (o triângulo do mockup C, um pouco mais comprido).
+    // Ponta 13 acima do centro, base 4 abaixo, meia largura 9 (o triângulo do mockup C, um pouco mais comprido); a
+    // folga de 1,5 nas bordas deixa o contorno caber no bitmap.
     val seta = Path().apply {
-        moveTo(16f, 2f)
-        lineTo(26f, 20f)
-        lineTo(6f, 20f)
+        moveTo(16f, 3f)
+        lineTo(25f, 20f)
+        lineTo(7f, 20f)
         close()
     }
+    c.drawPath(seta, p)
+    p.style = Paint.Style.STROKE
+    p.strokeWidth = 1.5f
+    p.strokeJoin = Paint.Join.ROUND
+    p.color = if (escuro) 0xFF1B2430.toInt() else 0xFFFFFFFF.toInt()
     c.drawPath(seta, p)
     return bmp
 }

@@ -259,4 +259,20 @@ class LayoutDoMapaTest {
         // Mapa ainda não medido (0): mostra.
         assertTrue(cabeInvisivelNaNavegacao(0, 0, paisagem = true, pilulaEncontro = true, botoesAbaixo = 2))
     }
+
+    @Test
+    fun `centralizar nunca vai para o mais`() {
+        val todos = BotaoDoMapa.entries
+        val quatro = distribuirBotoes(todos, maximo = 4)
+        assertEquals(listOf(BotaoDoMapa.Postos, BotaoDoMapa.Transito, BotaoDoMapa.Centralizar), quatro.visiveis)
+        assertEquals(listOf(BotaoDoMapa.Role, BotaoDoMapa.Invisivel), quatro.noMenuMais)
+        // Pouco espaço: só o Centralizar e o "mais".
+        val dois = distribuirBotoes(todos, maximo = 2)
+        assertEquals(listOf(BotaoDoMapa.Centralizar), dois.visiveis)
+        assertEquals(listOf(BotaoDoMapa.Postos, BotaoDoMapa.Transito, BotaoDoMapa.Role, BotaoDoMapa.Invisivel), dois.noMenuMais)
+        // Sem Centralizar, o "mais" engole os últimos botões de camada.
+        val semCentro = distribuirBotoes(todos - BotaoDoMapa.Centralizar, maximo = 3)
+        assertEquals(listOf(BotaoDoMapa.Postos, BotaoDoMapa.Transito), semCentro.visiveis)
+        assertEquals(listOf(BotaoDoMapa.Role, BotaoDoMapa.Invisivel), semCentro.noMenuMais)
+    }
 }

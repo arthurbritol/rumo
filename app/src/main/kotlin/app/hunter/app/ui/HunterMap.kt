@@ -779,8 +779,8 @@ private fun lugarIconSize(selecionadoId: String?): Expression =
         Expression.literal(1f),
     )
 
-/** ~30 quadros por segundo na animação dos bonecos (60 bonecos no máximo por conexão). */
-private const val BONECO_QUADRO_MS = 33L
+/** ~15 quadros por segundo na animação dos bonecos (basta para andar suave por 2 s; até 60 bonecos por conexão). */
+private const val BONECO_QUADRO_MS = 66L
 
 /** Bonecos: só `id` (sessão aleatória), `rumo` (ausente: sem seta) e `icone`; nada que identifique a pessoa. */
 private fun bonecosGeoJson(bonecos: List<BonecoFeature>): FeatureCollection =
@@ -983,17 +983,6 @@ private fun setupStyle(st: Style, density: Float, dark: Boolean, trafficTileUrl:
             textIgnorePlacement(false),
         ),
     )
-    // Seta da base: deitada no chão (acompanha a inclinação da navegação) e girando com o rumo; só quem tem rumo.
-    st.addLayer(
-        SymbolLayer(LAYER_SETAS, SRC_NEARBY).withProperties(
-            iconImage(chaveDaSeta(dark)),
-            iconRotate(Expression.get("rumo")),
-            iconRotationAlignment("map"),
-            iconPitchAlignment("map"),
-            iconAllowOverlap(true),
-            iconIgnorePlacement(true),
-        ).also { it.setFilter(Expression.has("rumo")) },
-    )
     // Boneco sempre de frente (nunca gira), com o centro da base no ponto: âncora embaixo, descida da parte abaixo da base.
     st.addLayer(
         SymbolLayer(LAYER_BONECOS, SRC_NEARBY).withProperties(
@@ -1005,6 +994,18 @@ private fun setupStyle(st: Style, density: Float, dark: Boolean, trafficTileUrl:
             iconAllowOverlap(true),
             iconIgnorePlacement(true),
         ),
+    )
+    // Seta da base ACIMA do boneco: apontando para cima (navegação seguindo o rumo) ela passa à frente do corpo e continua
+    // visível pelo contorno. Deitada no chão e girando com o rumo; só quem tem rumo.
+    st.addLayer(
+        SymbolLayer(LAYER_SETAS, SRC_NEARBY).withProperties(
+            iconImage(chaveDaSeta(dark)),
+            iconRotate(Expression.get("rumo")),
+            iconRotationAlignment("map"),
+            iconPitchAlignment("map"),
+            iconAllowOverlap(true),
+            iconIgnorePlacement(true),
+        ).also { it.setFilter(Expression.has("rumo")) },
     )
     st.addLayer(
         SymbolLayer("nearby-proposals", SRC_PROPOSALS).withProperties(

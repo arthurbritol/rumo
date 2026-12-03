@@ -353,7 +353,8 @@ fun MapScreen(
     // aberta); fechar sem escolher adia até a próxima abertura do app. O mapa nunca fica travado por ela.
     var explicacaoAberta by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var explicacaoAdiada by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    val ocupadoComOutraFolha = showNearbySheet || searching
+    // Não abre por cima de outra folha, diálogo ou do cartão do encontro (rolê, Avisar, preço do posto, busca).
+    val ocupadoComOutraFolha = showNearbySheet || searching || showAvisarSheet || editingFuelStation != null || encounterCardShown
     LaunchedEffect(bonecosDisponivel, mapaVisivel, aceitouBonecos, nav.active, explicacaoAdiada, ocupadoComOutraFolha) {
         if (bonecosDisponivel && mapaVisivel && !aceitouBonecos && !nav.active && !explicacaoAdiada && !ocupadoComOutraFolha) {
             explicacaoAberta = true
@@ -529,7 +530,21 @@ fun MapScreen(
                     CircleButton(Icons.Default.MoreVert, "Mais botões", { maisAberto = true })
                     DropdownMenu(expanded = maisAberto, onDismissRequest = { maisAberto = false }) {
                         botoes.noMenuMais.forEach { b ->
-                            DropdownMenuItem(text = { Text(rotuloDoBotao(b)) }, onClick = { maisAberto = false; acaoDoBotao(b) })
+                            // No menu o Invisível mostra o estado (olho aberto/cortado) e a ação ("Ficar invisível"/"Voltar a aparecer").
+                            DropdownMenuItem(
+                                text = { Text(rotuloDoBotao(b)) },
+                                onClick = { maisAberto = false; acaoDoBotao(b) },
+                                leadingIcon = if (b == BotaoDoMapa.Invisivel) {
+                                    {
+                                        androidx.compose.material3.Icon(
+                                            androidx.compose.ui.res.painterResource(if (invisivelNaTela) R.drawable.ic_olho_cortado else R.drawable.ic_olho),
+                                            contentDescription = if (invisivelNaTela) "Invisível no mapa" else "Aparecendo no mapa",
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                            )
                         }
                     }
                 }
@@ -781,7 +796,8 @@ fun MapScreen(
 
     Box(Modifier.fillMaxSize().onSizeChanged { alturaMapaPx = it.height }) {
         // Leitor de tela: "N pessoas por perto" quando os bonecos estão ligados (anunciado quando o número muda).
-        val vendoBonecos = bonecosDisponivel && mapaVisivel && aceitouBonecos
+        // Navegando não anuncia: competiria com a voz das manobras.
+        val vendoBonecos = bonecosDisponivel && mapaVisivel && aceitouBonecos && !navigating
         HunterMap(
             modifier = Modifier.fillMaxSize().then(
                 if (vendoBonecos) {
