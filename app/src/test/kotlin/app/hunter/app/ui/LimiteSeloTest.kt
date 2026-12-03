@@ -9,6 +9,15 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class LimiteSeloTest {
+    @Test fun `fonte do selo diminui com mais caracteres e e proporcional ao tamanho`() {
+        assertEquals(24f, fonteDoSeloDp("60", 60f), 0.01f)
+        assertTrue(fonteDoSeloDp("100", 60f) < fonteDoSeloDp("60", 60f))
+        assertTrue(fonteDoSeloDp("~100", 60f) < fonteDoSeloDp("100", 60f))
+        assertEquals(fonteDoSeloDp("~100", 60f) * 46f / 60f, fonteDoSeloDp("~100", 46f), 0.01f)
+        // 4 caracteres pretos em Black (~0,65 da fonte cada) cabem no miolo do círculo (~80% do tamanho)
+        assertTrue(4 * 0.65f * fonteDoSeloDp("~100", 46f) < 0.8f * 46f)
+    }
+
     private val limites = LimitesDaRota(
         listOf(
             Intervalo(0.0, 500.0, 60),

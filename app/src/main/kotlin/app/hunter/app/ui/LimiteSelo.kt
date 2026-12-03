@@ -13,6 +13,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -38,6 +39,13 @@ fun limiteParaSelo(limites: LimitesDaRota?, alongM: Double?): LimiteExibido? {
 fun excedeu(velocidadeKmh: Double?, limite: Int?): Boolean {
     if (velocidadeKmh == null || velocidadeKmh.isNaN() || limite == null) return false
     return velocidadeKmh > limite + TOLERANCIA_LIMITE_KMH
+}
+
+/** Tamanho da fonte do selo, em dp: proporcional ao círculo e menor quanto mais caracteres ("~100" cabe em 60 e 46 dp). */
+fun fonteDoSeloDp(texto: String, tamanhoDp: Float): Float = tamanhoDp * when {
+    texto.length <= 2 -> 0.40f
+    texto.length == 3 -> 0.33f
+    else -> 0.27f
 }
 
 private val BordaPlaca = Color(0xFFD32F2F)
@@ -80,7 +88,8 @@ fun LimiteSelo(
         ) {
             Text(
                 if (estimado) "~$limite" else limite.toString(),
-                fontSize = (if (limite >= 100 || estimado) 20.sp else 24.sp) * (tamanho.value / 60f),
+                // Em dp convertido por fontScale: a fonte grande do sistema nunca alarga o texto além do círculo.
+                fontSize = (fonteDoSeloDp(if (estimado) "~$limite" else limite.toString(), tamanho.value) / LocalDensity.current.fontScale).sp,
                 fontWeight = FontWeight.Black,
                 color = if (vermelho) Color.White else Color.Black,
                 maxLines = 1,

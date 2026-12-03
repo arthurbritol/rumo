@@ -29,8 +29,8 @@ data class ElementosDaTela(
 
 /**
  * Modo de navegação enxuto: com o GPS ativo ficam só manobra, velocidade, ETA, encerrar e recentralizar
- * (mais a pílula do encontro, se houver e o aviso do próximo radar/lombada, que também vale gravando). Em retrato e em paisagem: banner no topo + barra fina embaixo
- * (em paisagem os dois ficam estreitos, no canto esquerdo, e o mapa ocupa o resto). Fora da navegação nada muda.
+ * (mais a pílula do encontro, se houver e o aviso do próximo radar/lombada, que também vale gravando). Em retrato: banner no topo + barra fina embaixo.
+ * Em paisagem (arranjo C): faixa fina no topo, pílula de velocidade com limite embaixo à esquerda e botões pequenos embaixo à direita; o mapa fica livre no meio. Fora da navegação nada muda.
  */
 fun navegacaoEnxuta(estado: EstadoDaTela, orientacao: Orientacao): ElementosDaTela {
     val nav = estado.navegando
