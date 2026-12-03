@@ -107,12 +107,12 @@ Para comparar "antes", instale a versão anterior ao pacote e cronometre à mão
 Atenção: o limite vem do OpenStreetMap via Valhalla e pode divergir da placa real (dado ausente, desatualizado ou de via vizinha). O selo é um auxílio, não a fonte oficial.
 
 - [ ] **Limites ao longo do trajeto**: escolha uma rota que você conhece, com placas de limite, e inicie a navegação. Ao passar por cada placa, confira se o selo mostra o mesmo limite (anote divergências).
-- [ ] **Selo some onde desconhecido**: em trechos sem limite no mapa (ruas locais sem dado) o selo não aparece, em vez de mostrar valor errado.
+- [ ] **Selo some onde desconhecido**: o selo só some onde nem o limite nem a classe da via são conhecidos; onde só a classe é conhecida aparece o estimado "~N" (próximo item).
 - [ ] **Vermelho acima do limite + 5**: em trecho com limite, passe de limite + 5 km/h (ex.: 60 -> acima de 65): o selo fica vermelho; abaixo disso volta ao normal. Não há aviso por voz.
 - [ ] **Recálculo de rota**: saia da rota de propósito para forçar o recálculo (ou troque de rota): o selo passa a refletir os limites da nova rota, sem mostrar limites da antiga.
 - [ ] **Sem internet / servidor lento**: ative o modo avião (ou rede muito fraca) antes de iniciar: a navegação segue normal (instruções, progresso, avisos), apenas sem selo; sem mensagem de erro.
 - [ ] **Selo estimado "~"**: numa via sem limite no mapa (rua local, estrada vicinal), o selo aparece como "~N" com borda tracejada, fundo branco, e nunca fica vermelho, mesmo acima da velocidade. Em via com limite real, o selo é o de sempre (borda sólida).
-- [ ] **Paisagem, faixa do topo**: com o celular deitado e navegando, a faixa fina do topo mostra manobra, distância, via (uma linha, com "..." se longa, sem cortar o ícone) e chegada com "tempo · km"; ela termina antes da coluna de botões da direita e não os cobre. "Recalculando rota..." aparece na própria faixa.
+- [ ] **Paisagem, faixa do topo**: com o celular deitado e navegando, a faixa fina do topo mostra manobra, distância, via (uma linha, com "..." se longa, sem cortar o ícone) e chegada com "tempo · km"; ela deixa uma folga à direita (72 dp) e, com a pílula do encontro ativa, esta fica abaixo da faixa; nada se sobrepõe. "Recalculando rota..." aparece na própria faixa.
 - [ ] **Paisagem, pílula**: embaixo à esquerda, a velocidade grande com o selo do limite ao lado (some se não há limite). Com aviso de radar, o cartão fica acima da pílula, sem sobrepor.
-- [ ] **Paisagem, botões**: embaixo à direita, Mudo/Voz e Encerrar (pede confirmação). Ao sair do modo seguir, o botão de centralizar aparece acima deles, sem sobrepor.
+- [ ] **Paisagem, botões**: embaixo à direita, Mudo/Voz e Encerrar (pede confirmação). Ao sair do modo seguir, o botão de centralizar aparece acima deles (embaixo à direita), sem sobrepor.
 - [ ] **Retrato**: gire de volta: banner, barra embaixo e selo flutuante como antes.

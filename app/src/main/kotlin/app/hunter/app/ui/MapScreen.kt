@@ -631,7 +631,7 @@ fun MapScreen(
             camera = camera,
             cameraNonce = nonce,
             paddingTopDp = when {
-                el.bannerManobra && landscape -> 24
+                el.bannerManobra && landscape -> 72 // faixa fina do topo
                 el.bannerManobra -> 120
                 navigating -> 24
                 em.colunaLateral -> 24
@@ -639,7 +639,7 @@ fun MapScreen(
                 else -> 0
             },
             paddingBottomDp = when {
-                el.barraInferior && landscape -> 24
+                el.barraInferior && landscape -> 96 // pílula de velocidade
                 el.barraInferior -> 84
                 navigating -> 24
                 em.colunaLateral -> 24
@@ -718,7 +718,7 @@ fun MapScreen(
                             em.colunaLateral -> em.larguraColunaDp.dp + 12.dp
                             else -> 16.dp
                         },
-                        bottom = if (landscape && navigating) 84.dp else controlsBottom, // paisagem: acima da pílula de velocidade
+                        bottom = if (landscape && navigating) 96.dp else controlsBottom, // paisagem: acima da pílula de velocidade
                     ),
             )
         }
@@ -758,7 +758,8 @@ fun MapScreen(
                         vm,
                         Modifier.align(Alignment.TopStart)
                             .windowInsetsPadding(seguros.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                            .padding(start = 8.dp, top = 8.dp, end = 72.dp),
+                            .padding(start = 8.dp, top = 8.dp, end = 72.dp)
+                            .widthIn(max = 640.dp),
                     )
                 }
                 if (el.barraInferior) {
@@ -810,7 +811,8 @@ fun MapScreen(
         if (el.pilulaEncontro) {
             (encontro as? EncontroUiState.Ativo)?.let { e ->
                 val chipMod = if (landscape) {
-                    Modifier.align(Alignment.TopEnd).windowInsetsPadding(seguros.only(WindowInsetsSides.Top + WindowInsetsSides.End)).padding(8.dp)
+                    // Paisagem navegando: abaixo da faixa do topo (~64 dp), para não cobri-la.
+                    Modifier.align(Alignment.TopEnd).windowInsetsPadding(seguros.only(WindowInsetsSides.Top + WindowInsetsSides.End)).padding(top = 72.dp, end = 8.dp)
                 } else {
                     Modifier.align(Alignment.TopCenter).windowInsetsPadding(seguros.only(WindowInsetsSides.Top)).padding(top = 100.dp)
                 }
