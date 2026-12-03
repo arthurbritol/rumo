@@ -96,6 +96,8 @@ class PerigoMonitor(
     private var listaComunidade: List<PerigoPonto>? = null
     private var listaCategorias: Set<CategoriaPerigo>? = null
     private var listaFiltrada: List<PerigoPonto> = emptyList()
+    private var fixosFiltrados: List<PerigoPonto> = emptyList()
+    private var comunidadeLigada: List<PerigoPonto> = emptyList()
 
     /** @return frases a falar (pode ser vazio). */
     fun onPoint(p: TrackPoint, nav: NavUiState): List<String> {
@@ -122,7 +124,7 @@ class PerigoMonitor(
         if (nav.active != estavaAtivo) { estavaAtivo = nav.active; avisador.reset() }
 
         val acc = p.accuracyM
-        val lista = filtrados(perigos(), comunidade())
+        val lista = filtrados(perigos(), comunidade(), t)
         if (lista.isEmpty() || (acc != null && acc > PRECISAO_MAX_M)) {
             publicar(null)
             return emptyList()
@@ -147,17 +149,22 @@ class PerigoMonitor(
         publicar(null)
     }
 
-    private fun filtrados(todos: List<PerigoPonto>, daComunidade: List<PerigoPonto>): List<PerigoPonto> {
+    /** Perigos fixos das categorias ligadas mais os avisos da comunidade ainda válidos em [t] (vencido nunca fala). */
+    private fun filtrados(todos: List<PerigoPonto>, daComunidade: List<PerigoPonto>, t: Long): List<PerigoPonto> {
         val cats = categorias()
         if (todos !== listaOrigem || daComunidade !== listaComunidade || cats != listaCategorias) {
             listaOrigem = todos
             listaComunidade = daComunidade
             listaCategorias = cats
-            val fixos = todos.filter { it.tipo.categoria in cats && it.tipo.categoria != CategoriaPerigo.COMUNIDADE }
-            listaFiltrada = if (CategoriaPerigo.COMUNIDADE in cats && daComunidade.isNotEmpty()) fixos + daComunidade else fixos
+            fixosFiltrados = todos.filter { it.tipo.categoria in cats && it.tipo.categoria != CategoriaPerigo.COMUNIDADE }
+            comunidadeLigada = if (CategoriaPerigo.COMUNIDADE in cats) daComunidade else emptyList()
+            listaFiltrada = if (comunidadeLigada.isEmpty()) fixosFiltrados else fixosFiltrados + comunidadeLigada
         }
-        return listaFiltrada
+        if (comunidadeLigada.none { vencido(it, t) }) return listaFiltrada
+        return fixosFiltrados + comunidadeLigada.filterNot { vencido(it, t) }
     }
+
+    private fun vencido(p: PerigoPonto, t: Long): Boolean = p.validoAteMs?.let { t >= it } ?: false
 
     private companion object {
         const val INTERVALO_MS = 900L

@@ -6,6 +6,8 @@ import app.hunter.nav.NavUiState
 import app.hunter.nav.avisos.AvisoComunitario
 import app.hunter.nav.avisos.TipoAviso
 import app.hunter.nav.avisos.comoPerigoPonto
+import app.hunter.nav.avisos.validoAteMs
+import app.hunter.nav.avisos.vencido
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -113,6 +115,67 @@ class AvisosNaVozTest {
         cats = cats - CategoriaPerigo.COMUNIDADE
         assertTrue(desligado.onPoint(ponto(910.0), navegando(910.0)).isEmpty())
         assertNull(publicados.last())
+    }
+
+    // ---------- validade (relógio injetado no monitor) ----------
+
+    private val hora = 3_600_000L
+    private val dia = 24 * hora
+
+    /** Uma passada do monitor no instante [agoraMs] com um aviso confirmado em [confirmadoEm]: o que fala e o cartão. */
+    private fun falaEm(tipo: TipoAviso, confirmadoEm: Long, agoraMs: Long): Pair<List<String>, AlertaPerigo?> {
+        val a = AvisoComunitario("v", tipo, 0.0, 1_100.0 / M, confirmadoEm, confirmadoEm, 1, 0, null).comoPerigoPonto()
+        var relogio = agoraMs
+        val m = PerigoMonitor(
+            repo = null, categorias = { CategoriaPerigo.padrao() }, publicar = { publicados += it }, agora = { relogio },
+            perigos = { emptyList() }, comunidade = { listOf(a) },
+        )
+        relogio = agoraMs
+        val falas = m.onPoint(ponto(1_000.0), navegando(1_000.0))
+        return falas to publicados.last()
+    }
+
+    @Test fun `blitz fala ate pouco antes de 3 h e vencida nao fala nem aparece no cartao`() {
+        assertEquals(1, falaEm(TipoAviso.BLITZ, 0L, 3 * hora - 1).first.size)
+        for (t in listOf(3 * hora, 3 * hora + 1)) {
+            val (falas, alerta) = falaEm(TipoAviso.BLITZ, 0L, t)
+            assertTrue(falas.isEmpty())
+            assertNull(alerta)
+        }
+    }
+
+    @Test fun `buraco vale 14 dias`() {
+        assertEquals(1, falaEm(TipoAviso.BURACO, 0L, 13 * dia).first.size)
+        assertTrue(falaEm(TipoAviso.BURACO, 0L, 14 * dia + 1).first.isEmpty())
+        assertNull(falaEm(TipoAviso.BURACO, 0L, 14 * dia + 1).second)
+    }
+
+    @Test fun `aviso renovado volta a valer e o vencimento segue o relogio do monitor`() {
+        var relogio = 0L
+        var lista = listOf(AvisoComunitario("r", TipoAviso.ACIDENTE, 0.0, 1_300.0 / M, 0L, 0L, 1, 0, null).comoPerigoPonto())
+        val m = PerigoMonitor(
+            repo = null, categorias = { CategoriaPerigo.padrao() }, publicar = { publicados += it }, agora = { relogio },
+            perigos = { emptyList() }, comunidade = { lista },
+        )
+        relogio = 3 * hora - 10_000
+        assertEquals("a:r", m.let { it.onPoint(ponto(1_000.0), navegando(1_000.0)); publicados.last()!!.perigo.id })
+        // mesma lista, só o relógio andou: venceu e o cartão some
+        relogio = 3 * hora + 1
+        assertTrue(m.onPoint(ponto(1_000.0), navegando(1_000.0)).isEmpty())
+        assertNull(publicados.last())
+        // um novo "sim" chegou na busca seguinte: vale de novo
+        lista = listOf(AvisoComunitario("r", TipoAviso.ACIDENTE, 0.0, 1_300.0 / M, 0L, 3 * hora, 2, 0, null).comoPerigoPonto())
+        relogio += 1_000
+        m.onPoint(ponto(1_000.0), navegando(1_000.0))
+        assertEquals("a:r", publicados.last()!!.perigo.id)
+    }
+
+    @Test fun `vencido segue a regra do servidor`() {
+        val a = AvisoComunitario("x", TipoAviso.OBSTACULO, 0.0, 0.0, 0L, 100L, 1, 0, null)
+        assertEquals(100L + 6 * hora, a.validoAteMs())
+        assertTrue(!a.vencido(100L + 6 * hora - 1))
+        assertTrue(a.vencido(100L + 6 * hora))
+        assertEquals(a.validoAteMs(), a.comoPerigoPonto().validoAteMs)
     }
 
     @Test fun `pinos do mapa nunca levam avisos da comunidade`() {

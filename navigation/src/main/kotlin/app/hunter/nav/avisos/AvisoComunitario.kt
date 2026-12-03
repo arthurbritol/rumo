@@ -38,7 +38,7 @@ data class AvisoComunitario(
 private const val HORA_MS = 3_600_000L
 
 /** Validade sem novo "sim" (a mesma do servidor). */
-private fun TipoAviso.validadeMs(): Long = when (this) {
+fun TipoAviso.validadeMs(): Long = when (this) {
     TipoAviso.BLITZ, TipoAviso.ACIDENTE -> 3 * HORA_MS
     TipoAviso.OBSTACULO -> 6 * HORA_MS
     TipoAviso.ALAGAMENTO -> 12 * HORA_MS
@@ -47,6 +47,12 @@ private fun TipoAviso.validadeMs(): Long = when (this) {
 
 /** Último "sim" há mais da metade da validade do tipo: o pino aparece como "antigo". */
 fun AvisoComunitario.antigo(agoraMs: Long): Boolean = agoraMs - confirmadoEmMs > tipo.validadeMs() / 2
+
+/** Instante (ms) em que o aviso vence sem novo "sim". */
+fun AvisoComunitario.validoAteMs(): Long = confirmadoEmMs + tipo.validadeMs()
+
+/** Vencido como no servidor (`ativo` exige agora < confirmadoEm + validade): não fala nem aparece no cartão. */
+fun AvisoComunitario.vencido(agoraMs: Long): Boolean = agoraMs >= validoAteMs()
 
 private const val M_POR_GRAU = 111_320.0
 

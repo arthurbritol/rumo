@@ -68,6 +68,7 @@ enum class Perigo(
  * [sentido]: true quando [direcaoGraus] é o rumo do trânsito fiscalizado (Pardal `direction_deg`): o aviso só vale a até 60º dele.
  * false (OpenStreetMap) mantém o comportamento antigo (eixo para câmeras, 100º para os demais).
  * [fimLat]/[fimLon]: fim do trecho, só em radar de trecho (o ponto é a entrada).
+ * [validoAteMs]: só em aviso da comunidade; a partir deste instante (ms desde 1970) ele não fala nem vai ao cartão.
  */
 data class PerigoPonto(
     val id: String,
@@ -79,6 +80,7 @@ data class PerigoPonto(
     val sentido: Boolean = false,
     val fimLat: Double? = null,
     val fimLon: Double? = null,
+    val validoAteMs: Long? = null,
 ) {
     val latLon get() = LatLon(lat, lon)
 }

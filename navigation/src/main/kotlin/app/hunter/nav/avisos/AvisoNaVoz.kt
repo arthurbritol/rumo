@@ -15,5 +15,9 @@ fun TipoAviso.comoPerigo(): Perigo = when (this) {
 /** O tipo de aviso da comunidade de [this]; nulo para radar, lombada e demais perigos fixos. */
 fun Perigo.tipoAviso(): TipoAviso? = TipoAviso.entries.firstOrNull { it.comoPerigo() == this }
 
-/** Ponto para a voz e o cartão: id estável "a:<id>" (não colide com "n123"/"w123" do OpenStreetMap), sem direção. */
-fun AvisoComunitario.comoPerigoPonto(): PerigoPonto = PerigoPonto(id = "a:$id", tipo = tipo.comoPerigo(), lat = lat, lon = lon)
+/**
+ * Ponto para a voz e o cartão: id estável "a:<id>" (não colide com "n123"/"w123" do OpenStreetMap), sem direção, com o
+ * instante em que vence ([validoAteMs]): o monitor descarta o vencido na hora de falar.
+ */
+fun AvisoComunitario.comoPerigoPonto(): PerigoPonto =
+    PerigoPonto(id = "a:$id", tipo = tipo.comoPerigo(), lat = lat, lon = lon, validoAteMs = validoAteMs())
