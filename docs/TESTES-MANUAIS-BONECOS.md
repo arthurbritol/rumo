@@ -116,7 +116,7 @@ Confira com a pilha de botões do mapa, o botão Avisar e o botão Centralizar, 
 ## 13. Sem rede e servidor antigo
 
 - [ ] 13.1 Sem rede: o mapa continua normal, os bonecos antigos somem ou ficam congelados sem erro na tela e sem fechar o app; com rede, volta ao normal em até ~1 min.
-- [ ] 13.2 **Servidor antigo** (ainda sem os bonecos, ou com `BONECOS_LIGADO="0"`): o app não mostra erro nem trava, a busca de rolê funciona como antes e nenhum boneco aparece. Com o kill switch, o app pausa os bonecos por 10 min sem aviso.
+- [ ] 13.2 **Servidor antigo** (ainda sem os bonecos, ou com `BONECOS_LIGADO="0"`): o app não mostra erro nem trava, a busca de rolê funciona como antes e nenhum boneco aparece. Com o kill switch, o app pausa os bonecos por 10 min sem aviso. **Rajada contra o servidor antigo**: com o app novo só com boneco (sem procurar rolê) contra o servidor antigo, acompanhe `wrangler tail` (ou o painel) por 2 min: o `visivel` recebe `mensagem_invalida` e o app pausa; não pode haver um vai e vem contínuo de `visivel`/`posicao`/`nao_procurando` (no máximo 3 reenvios por quadrado, 1 a cada 2 s) nem o aviso "Algo deu errado" na tela.
 - [ ] 13.3 **App antigo contra servidor novo** (se tiver um build antigo): recebe só quem procura rolê, e os carros aparecem como moto (esperado, por isso o servidor vai antes do app).
 - [ ] 13.4 Aviso "Muitas pessoas na região: você não aparece no mapa agora" (só se o limite de 500 for atingido, difícil de testar; pode ser simulado em teste de integração): a pílula é discreta e some depois.
 - [ ] 13.5 Perder o sinal por mais de 2 min com o app aberto: A some do mapa de B e volta com a posição seguinte.
@@ -136,11 +136,12 @@ Os quadrados são de 1° x 1°; use localização simulada perto de uma divisa d
 - [ ] 15.1 Capture o tráfego do app (por exemplo, com um proxy do servidor de desenvolvimento) e confira que nenhuma mensagem de lista contém `uid`, nome, velocidade ou a posição real; só `sessao`, `lat`, `lon` desviados, `rumo`, `veiculo`, `procurando`, `combina`.
 - [ ] 15.2 O rumo chega arredondado a 10°.
 - [ ] 15.3 Chegar a pé a 4,95 km reais mas 5,05 km desviado: a pessoa não aparece (a borda é pela posição desviada).
-- [ ] 15.4 O texto de privacidade dos bonecos (sugestão em `docs/ARQUITETURA.md`, seção "Bonecos por perto") está na política do dono antes de publicar o app.
+- [ ] 15.4 O texto de privacidade dos bonecos (sugestão em `docs/ARQUITETURA.md`, seção "Bonecos por perto") está na política do dono antes de publicar o app, **incluindo** a frase sobre o deslocamento ser o mesmo o dia todo.
+- [ ] 15.5 **Desvio descobrível** (risco conhecido, só para confirmar o tamanho): A e B num encontro, a menos de 1 km do ponto (a rota mostra a posição real); B anota a posição real de A e a do boneco de A no mesmo instante. Depois do encontro, no mesmo dia, B aplica a mesma diferença ao boneco de A: o resultado deve cair a poucos metros da posição real de A (confirma que o desvio do dia é descobrível). Registre o resultado; a política precisa avisar disso.
 
 ## 16. Verificações do servidor (só o dono)
 
-- [ ] 16.1 **Kill switch**: mudar `BONECOS_LIGADO` para `"0"` no painel da Cloudflare (ou no `wrangler.toml` e publicar): os bonecos somem em poucos segundos sem republicar o app, o rolê por perto continua. Voltar para `"1"` restaura.
+- [ ] 16.1 **Kill switch**: mudar `BONECOS_LIGADO` para `"0"` no painel da Cloudflare (ou no `wrangler.toml` e publicar): os bonecos somem em poucos segundos sem republicar o app, o rolê por perto continua. Voltar para `"1"` restaura. Atenção: mudar no painel publica uma versão nova do Worker (todas as conexões caem e reconectam; confira que um encontro em andamento sobrevive à reconexão), e o próximo `deploy-nearby` volta o valor para o `"1"` do `wrangler.toml`.
 - [ ] 16.2 `GET /health` responde `200 ok` depois da publicação, e o app novo conecta.
 - [ ] 16.3 Ordem de publicação: o servidor **antes** do app (workflow `deploy-nearby`). Nunca disparar o workflow sem a confirmação do dono.
 
@@ -150,9 +151,10 @@ Estas medições **não foram realizadas** (o teste de carga do repositório nã
 
 - [ ] 17.1 **Custo da animação no aparelho**: com ~30 a 60 bonecos simulados, observe uso de CPU/GPU, temperatura e bateria numa janela de 10 min (a animação redesenha a fonte do mapa a ~15 quadros/s por 2 s a cada lista). Anote o aparelho e se o mapa engasga (principalmente na navegação).
 - [ ] 17.2 **CPU do servidor**: com cenas de 100 a 500 pessoas visíveis por quadrado (script de carga ou várias sessões simuladas), observe o tempo de CPU por rodada de 2 s das Celulas no painel da Cloudflare (a lista é proporcional a quem olha x alvos, sem índice espacial) e se aparece erro de CPU excedida.
-- [ ] 17.3 **Mensagens cobradas**: depois de um dia de uso real, confira no painel quantas requisições (mensagens de WebSocket / 20) os bonecos geraram e compare com a estimativa de ~4.500 por dia para 300 pessoas visíveis a 15 s com um leitor cada.
+- [ ] 17.3 **Mensagens cobradas e duração (GB-s)**: depois de um dia de uso real, confira no painel quantas requisições (mensagens de WebSocket / 20) os bonecos geraram e compare com a estimativa de ~4.500 por dia para 300 pessoas visíveis a 15 s com um leitor cada. Confira também a **"Duration" (GB-s) dos Durable Objects**: a cota grátis é 13.000 GB-s por dia (~29 h de Celula acordada somando todas); cada pessoa com o mapa aberto mantém pelo menos 2 Celulas acordadas e o alarme de 30 s as acorda mesmo sem mensagem. Anote quantas pessoas e horas de mapa geraram quantos GB-s. Se passar de ~50% da cota, desligue os bonecos (`BONECOS_LIGADO="0"`) antes de divulgar: estourar derruba o Worker inteiro (rolê por perto, encontros e Avisos) até 00:00 UTC.
 - [ ] 17.4 **Tamanho do anexo do socket** no pior caso (a medição foi 1.689 bytes de 2 KB em teste): confira que não aparece erro de anexo em uso real.
 - [ ] 17.5 **Bateria** com o app aberto 1 h no mapa com bonecos ligados e desligados (invisível não reduz o GPS nem a leitura; compare com o mapa sem aceite).
+- [ ] 17.6 **Dados móveis**: zere o contador de dados móveis do app no Android (Configurações > Rede > Uso de dados) e deixe o mapa aberto 1 h com bonecos por perto; repita com poucos e com muitos bonecos (simulados). A estimativa é de ~8 KB por lista a cada 2 s, até ~14 MB por hora por conexão num quadrado cheio, e o leitor do tipo oposto dobra isso (quem olha não tem teto: o limite de 500 é só de quem aparece). Anote o consumo e o número de bonecos na tela.
 
 ## Se algo falhar
 
