@@ -732,11 +732,12 @@ fun MapScreen(
                 val kmhAtual = rec.lastPoint?.speedMps?.let { it * 3.6 }
                 val acimaDoPerigo = el.alertaPerigo && alerta != null && livreParaAviso
                 LimiteSelo(
-                    limiteVia, excedeu(kmhAtual, limiteVia),
+                    limiteVia.kmh, excedeu(kmhAtual, limiteVia.kmh.takeIf { !limiteVia.estimado }),
                     Modifier
                         .align(Alignment.BottomStart)
                         .windowInsetsPadding(seguros.only(WindowInsetsSides.Start + WindowInsetsSides.Bottom))
                         .padding(start = 16.dp, bottom = (if (landscape) 92.dp else controlsBottom) + (if (acimaDoPerigo) (if (alerta?.acimaDoLimite == true) 106.dp else 88.dp) else 0.dp)),
+                    estimado = limiteVia.estimado,
                 )
             }
         }

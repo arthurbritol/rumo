@@ -1,6 +1,7 @@
 package app.hunter.app.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Surface
@@ -8,10 +9,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.hunter.nav.LimitesDaRota
@@ -19,10 +24,14 @@ import app.hunter.nav.LimitesDaRota
 /** Tolerância (km/h) acima do limite antes de o selo ficar vermelho (erro do GPS e do velocímetro). */
 const val TOLERANCIA_LIMITE_KMH = 5
 
-/** Limite da via no ponto [alongM] da rota; null quando não há limites, posição, ou o trecho é desconhecido (nunca chuta). */
-fun limiteParaSelo(limites: LimitesDaRota?, alongM: Double?): Int? {
+/** Limite a exibir no selo; [estimado] = deduzido da classe da via (não vem do mapa). */
+data class LimiteExibido(val kmh: Int, val estimado: Boolean)
+
+/** Limite da via no ponto [alongM]: o real primeiro, senão o estimado, senão null (sem limites, posição ou dado). */
+fun limiteParaSelo(limites: LimitesDaRota?, alongM: Double?): LimiteExibido? {
     if (limites == null || alongM == null) return null
-    return limites.limiteEm(alongM)
+    limites.limiteEm(alongM)?.let { return LimiteExibido(it, false) }
+    return limites.estimadoEm(alongM)?.let { LimiteExibido(it, true) }
 }
 
 /** Excesso: velocidade conhecida e acima de limite + 5. Sem velocidade ou sem limite, nunca excede. */
@@ -33,24 +42,47 @@ fun excedeu(velocidadeKmh: Double?, limite: Int?): Boolean {
 
 private val BordaPlaca = Color(0xFFD32F2F)
 
-/** Selo circular estilo placa de limite: borda vermelha e fundo branco; excedendo, fundo vermelho e número branco. */
+/**
+ * Selo circular estilo placa de limite: borda vermelha e fundo branco; excedendo, fundo vermelho e número branco.
+ * [estimado]: "~N", fundo branco, borda tracejada, nunca vermelho (ignora [excedendo]).
+ */
 @Composable
-fun LimiteSelo(limite: Int, excedendo: Boolean, modifier: Modifier = Modifier) {
+fun LimiteSelo(
+    limite: Int,
+    excedendo: Boolean,
+    modifier: Modifier = Modifier,
+    estimado: Boolean = false,
+    tamanho: Dp = 60.dp,
+) {
+    val vermelho = excedendo && !estimado
     Surface(
         modifier = modifier
-            .size(60.dp)
-            .semantics { contentDescription = "Limite da via: $limite quilômetros por hora" },
+            .size(tamanho)
+            .semantics {
+                contentDescription = if (estimado) "Limite estimado da via: $limite quilômetros por hora"
+                else "Limite da via: $limite quilômetros por hora"
+            },
         shape = CircleShape,
-        color = if (excedendo) BordaPlaca else Color.White,
-        border = BorderStroke(6.dp, BordaPlaca),
+        color = if (vermelho) BordaPlaca else Color.White,
+        border = if (estimado) null else BorderStroke(tamanho * 0.1f, BordaPlaca),
         shadowElevation = 4.dp,
     ) {
-        androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = if (estimado) Modifier.drawBehind {
+                val w = (tamanho * 0.08f).toPx()
+                drawCircle(
+                    color = BordaPlaca,
+                    radius = (size.minDimension - w) / 2f,
+                    style = Stroke(width = w, pathEffect = PathEffect.dashPathEffect(floatArrayOf(w * 1.6f, w * 1.2f))),
+                )
+            } else Modifier,
+        ) {
             Text(
-                limite.toString(),
-                fontSize = if (limite >= 100) 20.sp else 24.sp,
+                if (estimado) "~$limite" else limite.toString(),
+                fontSize = (if (limite >= 100 || estimado) 20.sp else 24.sp) * (tamanho.value / 60f),
                 fontWeight = FontWeight.Black,
-                color = if (excedendo) Color.White else Color.Black,
+                color = if (vermelho) Color.White else Color.Black,
                 maxLines = 1,
             )
         }

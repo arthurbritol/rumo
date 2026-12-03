@@ -14,18 +14,28 @@ class LimiteSeloTest {
             Intervalo(0.0, 500.0, 60),
             Intervalo(500.0, 900.0, null),
             Intervalo(900.0, 2000.0, 80),
+            Intervalo(2000.0, 2500.0, null, 30),
         ),
     )
 
     @Test fun limiteDentroDaRota() {
-        assertEquals(60, limiteParaSelo(limites, 100.0))
-        assertEquals(80, limiteParaSelo(limites, 900.0))
+        assertEquals(LimiteExibido(60, false), limiteParaSelo(limites, 100.0))
+        assertEquals(LimiteExibido(80, false), limiteParaSelo(limites, 900.0))
+    }
+
+    @Test fun semLimiteRealUsaOEstimado() {
+        assertEquals(LimiteExibido(30, true), limiteParaSelo(limites, 2200.0))
+    }
+
+    @Test fun limiteRealVenceOEstimado() {
+        val l = LimitesDaRota(listOf(Intervalo(0.0, 100.0, 50, 30)))
+        assertEquals(LimiteExibido(50, false), limiteParaSelo(l, 10.0))
     }
 
     @Test fun trechoDesconhecidoForaDaRotaOuSemLimitesNaoMostra() {
         assertNull(limiteParaSelo(limites, 600.0))
         assertNull(limiteParaSelo(limites, -1.0))
-        assertNull(limiteParaSelo(limites, 5000.0))
+        assertNull(limiteParaSelo(limites, 9000.0))
         assertNull(limiteParaSelo(null, 100.0))
         assertNull(limiteParaSelo(limites, null))
     }
