@@ -44,6 +44,13 @@ sealed interface ResultadoEscrita {
     data class Falha(val motivo: String) : ResultadoEscrita
 }
 
+/** O que o [AvisosViewModel] usa do servidor (o [AvisosClient] em produção; um falso nos testes). */
+interface AvisosApi {
+    suspend fun listar(cell: String, etag: String? = null): ResultadoLista
+    suspend fun criar(tipo: TipoAviso, lat: Double, lon: Double): ResultadoEscrita
+    suspend fun votar(id: String, voto: Voto, lat: Double, lon: Double): ResultadoEscrita
+}
+
 /**
  * Cliente HTTP dos avisos da comunidade (Worker do Rolê por perto, rotas `/avisos`). Token do Firebase como no
  * `NearbyClient`: `tokenProvider(forceRefresh)`; em 401 renova uma vez. Nunca lança por falha de rede.
@@ -53,10 +60,10 @@ class AvisosClient(
     baseUrl: String,
     private val tokenProvider: suspend (forceRefresh: Boolean) -> String?,
     private val http: OkHttpClient = defaultHttp,
-) {
+) : AvisosApi {
     private val base = baseUrl.trim().trimEnd('/')
 
-    suspend fun listar(cell: String, etag: String? = null): ResultadoLista {
+    override suspend fun listar(cell: String, etag: String?): ResultadoLista {
         val r = chamar { token ->
             val url = try {
                 "$base/avisos".toHttpUrl().newBuilder().addQueryParameter("cell", cell).build()
@@ -81,12 +88,12 @@ class AvisosClient(
         }
     }
 
-    suspend fun criar(tipo: TipoAviso, lat: Double, lon: Double): ResultadoEscrita {
+    override suspend fun criar(tipo: TipoAviso, lat: Double, lon: Double): ResultadoEscrita {
         val corpo = buildJsonObject { put("tipo", tipo.id); put("lat", lat); put("lon", lon) }.toString()
         return escrever("$base/avisos", corpo)
     }
 
-    suspend fun votar(id: String, voto: Voto, lat: Double, lon: Double): ResultadoEscrita {
+    override suspend fun votar(id: String, voto: Voto, lat: Double, lon: Double): ResultadoEscrita {
         val corpo = buildJsonObject {
             put("voto", if (voto == Voto.SIM) "sim" else "nao"); put("lat", lat); put("lon", lon)
         }.toString()

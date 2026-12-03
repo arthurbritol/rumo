@@ -155,6 +155,11 @@ private const val SRC_FUEL_CITY = "fuel-city-src"
 private const val SRC_PERIGOS = "perigos-src"
 private const val SRC_LUGARES = "lugares-src"
 private const val LAYER_LUGARES = "lugares-symbol"
+private const val SRC_AVISOS = "avisos-src"
+private const val LAYER_AVISOS = "avisos-symbol"
+
+/** Avisos da comunidade aparecem a partir deste zoom (são poucos; abaixo disso ficam pequenos demais para tocar). */
+private const val AVISO_MIN_ZOOM = 8f
 
 /** Radares, lombadas e travessias só aparecem a partir deste zoom (abaixo, são pontos demais). */
 private const val PERIGO_MIN_ZOOM = 13f
@@ -195,6 +200,12 @@ fun HunterMap(
     lugares: List<app.hunter.nav.lugares.LugarComDistancia> = emptyList(),
     /** Id do lugar escolhido (o mesmo cartão da lista): o pino aparece maior. */
     lugarSelecionadoId: String? = null,
+    /** Avisos da comunidade (blitz, acidente...): camada própria, um pino por tipo; anel cinza quando antigos. */
+    avisos: List<app.hunter.nav.avisos.AvisoComunitario> = emptyList(),
+    /** Relógio (ms) para decidir o anel de "antigo"; a tela o avança de minuto em minuto. */
+    avisosAgoraMs: Long = 0L,
+    /** A última busca falhou: todos os pinos aparecem como antigos. */
+    avisosDesatualizados: Boolean = false,
     stateAverages: List<app.hunter.app.fuel.StateAverage> = emptyList(),
     cityAverages: List<app.hunter.app.fuel.CityAverage> = emptyList(),
     /** Modelo de endereço das imagens de trânsito (null = sem camada) e se ela está ligada. */
@@ -224,6 +235,8 @@ fun HunterMap(
     onLugarClick: (String) -> Unit = {},
     /** Toque em espaço vazio do mapa com um lugar escolhido. */
     onLugarDeselecionar: () -> Unit = {},
+    /** Toque no pino de um aviso da comunidade: recebe o id do aviso. */
+    onAvisoClick: (String) -> Unit = {},
     onBoundingBoxChanged: (GeoBox) -> Unit = {},
     onUserGesture: () -> Unit = {},
 ) {
@@ -250,6 +263,7 @@ fun HunterMap(
     val latestLugarClick by rememberUpdatedState(onLugarClick)
     val latestLugarSelecionado by rememberUpdatedState(lugarSelecionadoId)
     val latestLugarDeselect by rememberUpdatedState(onLugarDeselecionar)
+    val latestAvisoClick by rememberUpdatedState(onAvisoClick)
     val latestBoxChanged by rememberUpdatedState(onBoundingBoxChanged)
     val smoother = remember { MotionSmoother() }
     // Verdadeiro enquanto o laço por quadro roda: o onCameraIdle (que dispararia 60x/s) é ignorado.
@@ -302,6 +316,14 @@ fun HunterMap(
                 if (riders.isNotEmpty()) {
                     riders.first().getStringProperty("id")?.let { id ->
                         latestNearbyClick(id)
+                        return@addOnMapClickListener true
+                    }
+                }
+                // Avisos da comunidade: acima dos postos e dos lugares (o toque vai para o de cima).
+                val avisoPins = m.queryRenderedFeatures(screenPoint, LAYER_AVISOS)
+                if (avisoPins.isNotEmpty()) {
+                    avisoPins.first().getStringProperty("id")?.let { id ->
+                        latestAvisoClick(id)
                         return@addOnMapClickListener true
                     }
                 }
@@ -413,6 +435,10 @@ fun HunterMap(
     LaunchedEffect(style, lugares) {
         val src = style?.getSourceAs<GeoJsonSource>(SRC_LUGARES) ?: return@LaunchedEffect
         src.setGeoJson(lugaresFeatures(lugares))
+    }
+    LaunchedEffect(style, avisos, avisosAgoraMs, avisosDesatualizados) {
+        val src = style?.getSourceAs<GeoJsonSource>(SRC_AVISOS) ?: return@LaunchedEffect
+        src.setGeoJson(avisosFeatures(avisos, avisosAgoraMs, avisosDesatualizados))
     }
     LaunchedEffect(style, lugarSelecionadoId) {
         style?.getLayer(LAYER_LUGARES)?.setProperties(iconSize(lugarIconSize(lugarSelecionadoId)))
@@ -707,6 +733,15 @@ private fun perigosFeatures(perigos: List<app.hunter.nav.perigos.PerigoPonto>): 
         Feature.fromGeometry(Point.fromLngLat(p.lon, p.lat)).also { it.addStringProperty("icon", perigoIconId(p.tipo, app.hunter.nav.perigos.rotuloVelocidadeDoRadar(p))) }
     })
 
+/** Um ponto por aviso: só `id` e a imagem do tipo (com ou sem anel de antigo); nunca quem avisou (o servidor nem manda). */
+private fun avisosFeatures(avisos: List<app.hunter.nav.avisos.AvisoComunitario>, agoraMs: Long, desatualizados: Boolean): FeatureCollection =
+    FeatureCollection.fromFeatures(avisos.map { a ->
+        Feature.fromGeometry(Point.fromLngLat(a.lon, a.lat)).also {
+            it.addStringProperty("id", a.id)
+            it.addStringProperty("icon", avisoIconId(a.tipo, app.hunter.app.avisos.pinoAntigo(a, agoraMs, desatualizados)))
+        }
+    })
+
 /** Tamanho do pino: o escolhido (mesmo `id` do cartão da lista) fica maior; os demais, 1x. */
 private fun lugarIconSize(selecionadoId: String?): Expression =
     Expression.switchCase(
@@ -786,6 +821,9 @@ private fun setupStyle(st: Style, density: Float, dark: Boolean, trafficTileUrl:
     app.hunter.nav.perigos.Perigo.values().forEach { st.addImage(perigoIconId(it), perigoBitmap(it, (30 * density).toInt())) }
     // Uma imagem por variante (não por pessoa). A moto laranja do próprio usuário é o marcador "me".
     app.hunter.nav.lugares.TipoLugar.values().forEach { st.addImage(lugarIconId(it), lugarBitmap(it, (34 * density).toInt())) }
+    app.hunter.nav.avisos.TipoAviso.entries.forEach { t ->
+        listOf(false, true).forEach { antigo -> st.addImage(avisoIconId(t, antigo), avisoBitmap(t, (38 * density).toInt(), antigo)) }
+    }
     st.addImage(RIDER_ICON, riderBitmap(density, destaque = false, proprio = false))
     st.addImage(OWN_ICON_SEARCHING, riderBitmap(density, destaque = false, proprio = true))
     st.addImage(RIDER_ICON_COMBINA, riderBitmap(density, destaque = true, proprio = false))
@@ -795,7 +833,7 @@ private fun setupStyle(st: Style, density: Float, dark: Boolean, trafficTileUrl:
     st.addImage(PROPOSAL_ICON, encounterPinBitmap(density, PIN_NORMAL))
     st.addImage(PROPOSAL_ICON_COMBINA, encounterPinBitmap(density, PIN_COMBINA))
     st.addImage(ENCOUNTER_ICON, encounterPinBitmap(density, PIN_ENCONTRO))
-    listOf(SRC_ALT, SRC_ROUTE, SRC_TRAIL, SRC_DEST, SRC_FRIENDS, SRC_NEARBY, SRC_PROPOSALS, SRC_ME, SRC_FUEL, SRC_FUEL_STATE, SRC_FUEL_CITY, SRC_PERIGOS, SRC_LUGARES).forEach { st.addSource(GeoJsonSource(it)) }
+    listOf(SRC_ALT, SRC_ROUTE, SRC_TRAIL, SRC_DEST, SRC_FRIENDS, SRC_NEARBY, SRC_PROPOSALS, SRC_ME, SRC_FUEL, SRC_FUEL_STATE, SRC_FUEL_CITY, SRC_PERIGOS, SRC_LUGARES, SRC_AVISOS).forEach { st.addSource(GeoJsonSource(it)) }
 
     st.addLayer(
         LineLayer("alt-line", SRC_ALT).withProperties(
@@ -852,6 +890,15 @@ private fun setupStyle(st: Style, density: Float, dark: Boolean, trafficTileUrl:
             iconAllowOverlap(true),
             iconIgnorePlacement(true),
         ).also { it.minZoom = STATION_MIN_ZOOM },
+    )
+    // Avisos da comunidade: camada própria acima dos postos (o que a pessoa precisa ver na estrada), ancorada pela ponta do pino.
+    st.addLayer(
+        SymbolLayer(LAYER_AVISOS, SRC_AVISOS).withProperties(
+            iconImage(Expression.get("icon")),
+            org.maplibre.android.style.layers.PropertyFactory.iconAnchor(org.maplibre.android.style.layers.Property.ICON_ANCHOR_BOTTOM),
+            iconAllowOverlap(true),
+            iconIgnorePlacement(true),
+        ).also { it.minZoom = AVISO_MIN_ZOOM },
     )
     st.addLayer(
         SymbolLayer("fuel-state", SRC_FUEL_STATE).withProperties(

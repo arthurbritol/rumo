@@ -98,6 +98,11 @@ import app.hunter.app.HunterViewModel
 import app.hunter.app.PreviewUi
 import app.hunter.app.R
 import app.hunter.app.account.AuthState
+import app.hunter.app.avisos.AVISO_MSG_SEM_POSICAO
+import app.hunter.app.avisos.AvisosPrefs
+import app.hunter.app.avisos.AvisosViewModel
+import app.hunter.app.avisos.avisosViewModelFactory
+import androidx.compose.ui.draw.alpha
 import app.hunter.app.fuel.ResolvedFuelStation
 import app.hunter.app.nearby.EncontroUiState
 import app.hunter.app.nearby.NearbyUiState
@@ -138,6 +143,8 @@ fun MapScreen(
     onLugarDeselecionar: () -> Unit = {},
     /** "Ir até lá" do cartão do lugar: a raiz usa o mesmo caminho da lista (prévia de rota). */
     onIrAoLugar: (app.hunter.nav.lugares.Lugar) -> Unit = {},
+    /** Avisos da comunidade (blitz, acidente, buraco...): busca, criação e voto. */
+    avisosVm: AvisosViewModel = viewModel(factory = avisosViewModelFactory(LocalContext.current.applicationContext as HunterApp)),
 ) {
     val context = LocalContext.current
     if (social != null) LaunchedEffect(nearbyVm, social) { nearbyVm.convidarAmigo = social::conviteDeEncontro }
@@ -202,6 +209,33 @@ fun MapScreen(
 
     var searching by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var follow by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+
+    // ---- Avisos da comunidade: com o servidor configurado e conta logada (carro ou moto), no mapa livre e na navegação.
+    val avisosDisponivel = BuildConfig.NEARBY_URL.isNotBlank() && signedIn
+    val avisos by avisosVm.avisos.collectAsStateWithLifecycle()
+    val avisosDesatualizados by avisosVm.desatualizado.collectAsStateWithLifecycle()
+    val avisoEnviando by avisosVm.enviando.collectAsStateWithLifecycle()
+    var avisoSelecionadoId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val avisoSel = if (avisosDisponivel) avisoSelecionadoId?.let { id -> avisos.firstOrNull { it.id == id } } else null
+    var showAvisarSheet by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val appPrefs = remember { context.getSharedPreferences("app", android.content.Context.MODE_PRIVATE) }
+    var explicacaoAvisoVista by remember { mutableStateOf(AvisosPrefs.explicacaoVista(appPrefs)) }
+    // Relógio do "há N min" e do anel de antigo: avança sozinho de 30 em 30 s (a lista pode ficar igual por muito tempo).
+    var agoraAvisos by remember { androidx.compose.runtime.mutableLongStateOf(avisosVm.agoraMs()) }
+    LaunchedEffect(avisosVm, avisos) {
+        while (true) {
+            agoraAvisos = avisosVm.agoraMs()
+            kotlinx.coroutines.delay(30_000)
+        }
+    }
+    LaunchedEffect(avisosVm) {
+        avisosVm.mensagem.collect { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show() }
+    }
+    // Centro da busca: a posição do aparelho (que segue a rota à frente na navegação); com o mapa solto, o meio da tela.
+    var caixaDoMapa by remember { mutableStateOf<app.hunter.model.GeoBox?>(null) }
+    val centroDaCaixa = caixaDoMapa?.let { (it.minLat + it.maxLat) / 2 to (it.minLon + it.maxLon) / 2 }
+    val centroAvisos = (if (!follow) centroDaCaixa else null) ?: live?.let { it.latitude to it.longitude }
+    val centroAvisosRef = androidx.compose.runtime.rememberUpdatedState(centroAvisos)
     var nonce by remember { mutableIntStateOf(0) }
     var locationOk by remember { mutableStateOf(false) }
     var editingFuelStation by remember { mutableStateOf<ResolvedFuelStation?>(null) }
@@ -266,10 +300,30 @@ fun MapScreen(
         if (allowed && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) vm.startLocation()
         onDispose { lifecycle.removeObserver(obs); vm.stopLocation() }
     }
+    // Busca dos avisos a cada 60 s só com o mapa na tela (para em segundo plano); sem conta ou sem servidor, esquece tudo.
+    DisposableEffect(avisosDisponivel, lifecycle) {
+        if (!avisosDisponivel) {
+            avisosVm.limpar()
+            onDispose {}
+        } else {
+            val iniciar = { avisosVm.iniciarPolling { centroAvisosRef.value } }
+            val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+                when (e) {
+                    androidx.lifecycle.Lifecycle.Event.ON_START -> iniciar()
+                    androidx.lifecycle.Lifecycle.Event.ON_STOP -> avisosVm.parar()
+                    else -> {}
+                }
+            }
+            lifecycle.addObserver(obs)
+            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) iniciar()
+            onDispose { lifecycle.removeObserver(obs); avisosVm.parar() }
+        }
+    }
 
-    BackHandler(enabled = searching || preview != null || selectedFuelStation != null || editingFuelStation != null) {
+    BackHandler(enabled = searching || preview != null || selectedFuelStation != null || editingFuelStation != null || avisoSel != null) {
         when {
             editingFuelStation != null -> editingFuelStation = null
+            avisoSel != null -> avisoSelecionadoId = null
             searching -> searching = false
             selectedFuelStation != null -> vm.selectFuelStation(null)
             preview != null -> vm.cancelPreview()
@@ -296,7 +350,7 @@ fun MapScreen(
         EstadoDoMapa(
             classe = classe,
             tela = EstadoDaTela(navegando = navigating, encontroAtivo = activeEncounter != null, seguindo = follow, gravando = rec.isRecording),
-            cartaoSelecionado = rider != null || nearbyCardShown || encounterCardShown,
+            cartaoSelecionado = rider != null || nearbyCardShown || encounterCardShown || avisoSel != null,
             previaDeRota = preview != null,
             postoSelecionado = selectedFuelStation != null,
             pesquisando = searching,
@@ -310,6 +364,7 @@ fun MapScreen(
             selectedRider = null
             selectedProposal = null
             proposalPoint = null
+            avisoSelecionadoId = null
         }
     }
     val leftInset = seguros.asPaddingValues().calculateLeftPadding(LayoutDirection.Ltr)
@@ -351,10 +406,17 @@ fun MapScreen(
     val alturaEmbaixoDp = with(density) { alturaEmbaixoPx.toDp().value.toInt() }
     val embaixoParaAvisos = if (em.cartoesEmbaixo) alturaEmbaixoDp else 0
     LaunchedEffect(embaixoParaAvisos) { onAlturaEmbaixo(embaixoParaAvisos) }
+    // Botão "Avisar" do mapa livre: embaixo à direita (acima do cartão de baixo no retrato); a pilha do topo cede o espaço dele.
+    val lugarNaTela = lugarSelecionadoId != null && lugares.any { it.lugar.id == lugarSelecionadoId }
+    val avisarLivre = avisosDisponivel && el.ocioso && !searching && (
+        landscape || (preview == null && selectedFuelStation == null && rider == null && !nearbyCardShown && !encounterCardShown &&
+            avisoSel == null && !lugarNaTela)
+        )
+    val reservaAvisar = if (avisarLivre) BOTAO_AVISAR_RESERVA_DP else 0
     val maxBotoes = when {
         alturaMapaPx == 0 || navigating -> 4
-        landscape -> maximoDeBotoes(alturaMapaDp - insetTopoDp - 24 - 12)
-        else -> maximoDeBotoes(alturaLivreParaBotoesDp(alturaMapaDp, insetTopoDp, em.atalhos, alturaEmbaixoDp))
+        landscape -> maximoDeBotoes(alturaMapaDp - insetTopoDp - 24 - 12 - reservaAvisar)
+        else -> maximoDeBotoes(alturaLivreParaBotoesDp(alturaMapaDp, insetTopoDp, em.atalhos, alturaEmbaixoDp) - reservaAvisar)
     }
     val botoes = distribuirBotoes(
         maximo = maxBotoes,
@@ -510,14 +572,42 @@ fun MapScreen(
             }
         }
     }
+    val distanciaAoAviso: (app.hunter.nav.avisos.AvisoComunitario) -> Double? = { a ->
+        live?.let { app.hunter.model.Geo.distanceM(it.latitude, it.longitude, a.lat, a.lon) }
+    }
+    val votarNoAviso: (app.hunter.nav.avisos.AvisoComunitario, app.hunter.nav.avisos.Voto) -> Unit = { a, voto ->
+        val p = live
+        // Voto usa a posição do aparelho (o servidor confere os 2 km); sem posição o botão já está desligado.
+        if (p != null) avisosVm.votar(a.id, voto, p.latitude, p.longitude)
+    }
+    val cartaoAviso: @Composable (Modifier, Boolean) -> Unit = { m, rolavel ->
+        val a = avisoSel
+        if (a != null) {
+            AvisoCard(
+                aviso = a,
+                agoraMs = agoraAvisos,
+                distanciaM = distanciaAoAviso(a),
+                enviando = avisoEnviando,
+                desatualizado = avisosDesatualizados,
+                onVotar = { votarNoAviso(a, it) },
+                onFechar = { avisoSelecionadoId = null },
+                modifier = m,
+                scrollable = rolavel,
+            )
+        }
+    }
+    // No mapa livre o cartão do aviso ocupa o lugar dos outros cartões (como o da moto tocada).
+    val avisoCardLivre = avisoSel != null && el.ocioso && pv == null && selectedFuelStation == null && rider == null &&
+        !nearbyCardShown && !encounterCardShown
+    LaunchedEffect(avisoSel?.id) { if (avisoSel != null) colunaScroll.scrollTo(0) }
     // Selecionou algo (moto, proposta, encontro, posto, prévia): a coluna volta ao topo para o cartão aparecer.
     LaunchedEffect(rider?.sessao, proposal?.id, proposalPoint, encounterCardShown, pv != null, selectedFuelStation?.id) {
         colunaScroll.scrollTo(0)
     }
     // Painel de sempre ("Pronto para rodar", gravação ou pedido de localização); o cartão da moto/proposta o substitui.
     val painelPronto: @Composable () -> Unit = {
-        if (rider != null || nearbyCardShown) {
-            // O cartão da moto tocada (ou o de proposta) ocupa o lugar do painel inferior.
+        if (rider != null || nearbyCardShown || avisoCardLivre) {
+            // O cartão da moto tocada (ou o de proposta, ou o do aviso) ocupa o lugar do painel inferior.
         } else if (!hasLocation && !locationOk) {
             FloatingCard {
                 Text("Permita a localização", style = MaterialTheme.typography.titleMedium)
@@ -618,7 +708,18 @@ fun MapScreen(
             perigos = perigosNoMapa,
             lugares = lugares,
             lugarSelecionadoId = lugarSelecionadoId,
-            onLugarClick = onLugarClick,
+            avisos = if (avisosDisponivel) avisos else emptyList(),
+            avisosAgoraMs = agoraAvisos,
+            avisosDesatualizados = avisosDesatualizados,
+            onAvisoClick = { id ->
+                avisoSelecionadoId = id
+                selectedRider = null
+                selectedProposal = null
+                proposalPoint = null
+                if (selectedFuelStation != null) vm.selectFuelStation(null)
+                if (lugarSelecionadoId != null) onLugarDeselecionar()
+            },
+            onLugarClick = { avisoSelecionadoId = null; onLugarClick(it) },
             onLugarDeselecionar = onLugarDeselecionar,
             stateAverages = if (fuelLayerEnabled) stateAverages else emptyList(),
             cityAverages = if (fuelLayerEnabled) cityAverages else emptyList(),
@@ -650,6 +751,7 @@ fun MapScreen(
             paddingStartDp = if (em.colunaLateral) em.larguraColunaDp + 8 else 0,
             onLongPress = {
                 if (!navigating) {
+                    avisoSelecionadoId = null
                     // Procurando rolê e fora de um encontro, segurar no mapa marca o ponto de uma proposta.
                     if (roleOk && nearbyState is NearbyUiState.Procurando && (encontro is EncontroUiState.Nenhum || encontro is EncontroUiState.Encerrado)) {
                         proposalPoint = it
@@ -661,18 +763,19 @@ fun MapScreen(
                     }
                 }
             },
-            onFuelStationClick = { if (!navigating) vm.selectFuelStation(it) },
-            onNearbyClick = { if (!navigating) { selectedRider = it; selectedProposal = null } },
+            onFuelStationClick = { if (!navigating) { avisoSelecionadoId = null; vm.selectFuelStation(it) } },
+            onNearbyClick = { if (!navigating) { avisoSelecionadoId = null; selectedRider = it; selectedProposal = null } },
             onProposalClick = {
                 // Em encontro (ou esperando resposta) as propostas dos outros não abrem cartão.
                 if (!navigating && (encontro is EncontroUiState.Nenhum || encontro is EncontroUiState.Encerrado)) {
                     nearbyVm.limparFim() // o cartão de fim sai e o da proposta aparece
+                    avisoSelecionadoId = null
                     selectedProposal = it
                     selectedRider = null
                     proposalPoint = null
                 }
             },
-            onBoundingBoxChanged = { vm.updateMapBoundingBox(it) },
+            onBoundingBoxChanged = { caixaDoMapa = it; vm.updateMapBoundingBox(it) },
             onUserGesture = {
                 if (preview == null) {
                     follow = false
@@ -684,12 +787,35 @@ fun MapScreen(
         // ----- Botões flutuantes -----
         // Navegando: só "centralizar", no canto de baixo à direita. Fora disso: em paisagem, coluna na borda direita;
         // em retrato, coluna à direita ABAIXO da busca e dos atalhos (dentro da pilha do topo, ver adiante).
-        if (em.centralizarNavegando) {
-            colunaDeBotoes(
+        // Navegando, o "Avisar" fica no mesmo canto, logo acima do "centralizar" (retrato: acima da barra; paisagem: acima de Mudo/Encerrar).
+        val avisarNavegando = navigating && avisosDisponivel && !searching
+        if (em.centralizarNavegando || avisarNavegando) {
+            Column(
                 Modifier
                     .align(Alignment.BottomEnd)
                     .windowInsetsPadding(seguros.only(WindowInsetsSides.End + WindowInsetsSides.Bottom))
                     .padding(end = 16.dp, bottom = if (landscape) 72.dp else controlsBottom), // paisagem: acima de Mudo/Encerrar
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.End,
+            ) {
+                if (avisarNavegando) {
+                    BotaoAvisar(
+                        temPosicao = live != null,
+                        onClick = { if (live == null) avisoSemPosicao(context) else showAvisarSheet = true },
+                    )
+                }
+                if (em.centralizarNavegando) colunaDeBotoes(Modifier)
+            }
+        }
+        // Mapa livre: "Avisar" sozinho embaixo à direita (retrato: acima do cartão de baixo, pela altura medida).
+        if (avisarLivre) {
+            BotaoAvisar(
+                temPosicao = live != null,
+                onClick = { if (live == null) avisoSemPosicao(context) else showAvisarSheet = true },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .windowInsetsPadding(seguros.only(WindowInsetsSides.End + WindowInsetsSides.Bottom))
+                    .padding(end = 12.dp, bottom = controlsBottom),
             )
         }
         if (em.botoesFlutuantes && (landscape || !em.busca)) {
@@ -705,7 +831,7 @@ fun MapScreen(
         // Navegando: sempre que houver (essencial). Só gravando: apenas com a tela livre de cartões (que ocupam a mesma faixa).
         val alerta = alertaPerigo
         val livreParaAviso = navigating || (!searching && preview == null && selectedFuelStation == null && rider == null &&
-            !nearbyCardShown && !encounterCardShown)
+            !nearbyCardShown && !encounterCardShown && !avisoCardLivre)
         if (el.alertaPerigo && alerta != null && livreParaAviso) {
             PerigoCard(
                 alerta,
@@ -832,6 +958,7 @@ fun MapScreen(
                 // Acima do painel inferior (que continua lá): o cartão pronto compacto tem ~96 dp, o de gravação ~210 dp.
                 cartaoEncontro(Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = if (rec.isRecording) 220.dp else 120.dp))
                 cartaoProposta(embaixo)
+                if (avisoCardLivre) cartaoAviso(embaixo, false)
                 if (em.busca) {
                     Column(embaixo, verticalArrangement = Arrangement.spacedBy(10.dp)) { painelPronto() }
                 }
@@ -909,6 +1036,7 @@ fun MapScreen(
                         cartaoEncontro(coluna)
                         cartaoMoto(coluna)
                         cartaoProposta(coluna)
+                        if (avisoCardLivre) cartaoAviso(coluna, false)
                     }
                     if (lugarVisivel) cartaoLugar(coluna.fillMaxWidth())
                     if (em.busca) {
@@ -921,6 +1049,51 @@ fun MapScreen(
                     }
                 }
             }
+        }
+
+        // Navegando, o cartão do aviso fica no alto, longe do que a navegação usa embaixo: retrato logo abaixo do banner (e da pílula
+        // do encontro); paisagem abaixo da faixa do topo, entre o cartão de perigo/pílula (esquerda) e a coluna de botões (direita).
+        if (navigating && avisoSel != null) {
+            val chip = el.pilulaEncontro && activeEncounter != null
+            if (landscape) {
+                val topo = if (chip) 120 else 72
+                cartaoAviso(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .windowInsetsPadding(seguros.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                        .padding(start = 258.dp, end = 80.dp, top = topo.dp)
+                        .widthIn(max = 320.dp)
+                        .heightIn(max = (alturaMapaDp - insetTopoDp - topo - 72).coerceAtLeast(140).dp),
+                    true,
+                )
+            } else {
+                val topo = if (chip) 148 else 100
+                cartaoAviso(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(seguros.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                        .padding(start = 12.dp, end = 12.dp, top = topo.dp)
+                        .widthIn(max = 440.dp)
+                        .heightIn(max = (alturaMapaDp - insetTopoDp - topo - 290).coerceAtLeast(160).dp),
+                    true,
+                )
+            }
+        }
+
+        if (showAvisarSheet && avisosDisponivel) {
+            AvisarSheet(
+                mostrarExplicacao = !explicacaoAvisoVista,
+                onEntendi = {
+                    AvisosPrefs.marcarExplicacaoVista(appPrefs)
+                    explicacaoAvisoVista = true
+                },
+                onEscolher = { tipo ->
+                    showAvisarSheet = false
+                    val p = live
+                    if (p == null) avisoSemPosicao(context) else avisosVm.avisar(tipo, p.latitude, p.longitude)
+                },
+                onDismiss = { showAvisarSheet = false },
+            )
         }
 
         if (showNearbySheet && nearbyAvailable) {
@@ -1535,4 +1708,24 @@ private fun NavBarCompact(vm: HunterViewModel, onStop: () -> Unit, modifier: Mod
         }
     }
     ConfirmStopDialog(confirm, onConfirm = { confirm = false; onStop() }, onDismiss = { confirm = false })
+}
+
+/** Altura que a pilha de botões do topo cede ao "Avisar" do mapa livre (botão de 52 dp e folga). */
+private const val BOTAO_AVISAR_RESERVA_DP = 52 + 10
+
+/** Botão "Avisar" (triângulo de advertência). Sem posição fica apagado e o toque explica por quê. */
+@Composable
+private fun BotaoAvisar(temPosicao: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    SquircleIconButton(
+        R.drawable.ic_avisar,
+        if (temPosicao) "Avisar perigo na via" else "Avisar perigo na via (sem a sua posição atual)",
+        onClick,
+        modifier = if (temPosicao) modifier else modifier.alpha(0.45f),
+        container = Warn,
+        tint = Color.Black,
+    )
+}
+
+private fun avisoSemPosicao(context: android.content.Context) {
+    android.widget.Toast.makeText(context, AVISO_MSG_SEM_POSICAO, android.widget.Toast.LENGTH_LONG).show()
 }
