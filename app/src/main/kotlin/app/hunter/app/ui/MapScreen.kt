@@ -81,6 +81,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -102,7 +103,6 @@ import app.hunter.app.avisos.AVISO_MSG_SEM_POSICAO
 import app.hunter.app.avisos.AvisosPrefs
 import app.hunter.app.avisos.AvisosViewModel
 import app.hunter.app.avisos.avisosViewModelFactory
-import androidx.compose.ui.draw.alpha
 import app.hunter.app.fuel.ResolvedFuelStation
 import app.hunter.app.nearby.EncontroUiState
 import app.hunter.app.nearby.NearbyUiState
@@ -145,6 +145,8 @@ fun MapScreen(
     onIrAoLugar: (app.hunter.nav.lugares.Lugar) -> Unit = {},
     /** Avisos da comunidade (blitz, acidente, buraco...): busca, criação e voto. */
     avisosVm: AvisosViewModel = viewModel(factory = avisosViewModelFactory(LocalContext.current.applicationContext as HunterApp)),
+    /** O mapa está à vista (aba Mapa) ou há navegação: o mapa fica sempre montado por baixo das outras abas. */
+    mapaVisivel: Boolean = true,
 ) {
     val context = LocalContext.current
     if (social != null) LaunchedEffect(nearbyVm, social) { nearbyVm.convidarAmigo = social::conviteDeEncontro }
@@ -228,8 +230,9 @@ fun MapScreen(
             kotlinx.coroutines.delay(30_000)
         }
     }
-    LaunchedEffect(avisosVm) {
-        avisosVm.mensagem.collect { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show() }
+    // Mensagens dos avisos só com o mapa à vista (nas outras abas não aparecem Toasts do mapa).
+    LaunchedEffect(avisosVm, mapaVisivel) {
+        if (mapaVisivel) avisosVm.mensagem.collect { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show() }
     }
     // Centro da busca: a posição do aparelho (que segue a rota à frente na navegação); com o mapa solto, o meio da tela.
     var caixaDoMapa by remember { mutableStateOf<app.hunter.model.GeoBox?>(null) }
@@ -301,9 +304,13 @@ fun MapScreen(
         onDispose { lifecycle.removeObserver(obs); vm.stopLocation() }
     }
     // Busca dos avisos a cada 60 s só com o mapa na tela (para em segundo plano); sem conta ou sem servidor, esquece tudo.
-    DisposableEffect(avisosDisponivel, lifecycle) {
+    DisposableEffect(avisosDisponivel, mapaVisivel, lifecycle) {
         if (!avisosDisponivel) {
             avisosVm.limpar()
+            onDispose {}
+        } else if (!mapaVisivel) {
+            // Outra aba por cima do mapa (sem navegação): nada de busca a cada 60 s; a lista em memória fica para a volta.
+            avisosVm.parar()
             onDispose {}
         } else {
             val iniciar = { avisosVm.iniciarPolling { centroAvisosRef.value } }
@@ -721,6 +728,7 @@ fun MapScreen(
             },
             onLugarClick = { avisoSelecionadoId = null; onLugarClick(it) },
             onLugarDeselecionar = onLugarDeselecionar,
+            onMapaVazioClick = { avisoSelecionadoId = null },
             stateAverages = if (fuelLayerEnabled) stateAverages else emptyList(),
             cityAverages = if (fuelLayerEnabled) cityAverages else emptyList(),
             trafficTileUrl = trafficTileUrl,

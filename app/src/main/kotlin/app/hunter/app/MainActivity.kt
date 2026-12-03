@@ -472,6 +472,8 @@ private fun HunterRoot(
                 val lugaresUi by lugaresVm.ui.collectAsStateWithLifecycle()
                 MapScreen(
                     vm, friends = friendMarkers, social = socialVm, onAlturaEmbaixo = { embaixoDp = it },
+                    // Avisos da comunidade: busca e mensagens só com o mapa à vista (ou navegando).
+                    mapaVisivel = tab == Tab.Map || nav.active,
                     // Só no Mapa ou em Amigos, fora da navegação e da gravação; nas outras abas os pinos ficariam parados (sem novas atualizações).
                     lugares = if (lugaresVisiveis(tab, nav.active, gravandoRota.isRecording)) lugaresUi.itens else emptyList(),
                     lugarSelecionadoId = if (lugaresVisiveis(tab, nav.active, gravandoRota.isRecording)) lugaresUi.selecionadoId else null,

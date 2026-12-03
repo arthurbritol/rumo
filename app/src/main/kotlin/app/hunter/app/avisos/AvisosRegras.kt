@@ -20,6 +20,7 @@ const val AVISO_MSG_DESMENTIDO = "Obrigado por avisar que não está mais"
 const val AVISO_MSG_SEM_SESSAO = "Entre na sua conta para avisar"
 const val AVISO_MSG_SUSPENSO = "Sua conta está suspensa e não pode enviar avisos"
 const val AVISO_MSG_SEM_REDE = "Não foi possível enviar. Confira a internet"
+const val AVISO_MSG_FALHOU = "Não foi possível enviar o aviso. Tente de novo."
 const val AVISO_MSG_INDISPONIVEL = "Serviço indisponível agora. Tente de novo em instantes"
 const val AVISO_MSG_SEM_POSICAO = "Sem a sua posição atual. Ligue a localização para avisar"
 

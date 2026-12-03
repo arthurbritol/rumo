@@ -237,6 +237,8 @@ fun HunterMap(
     onLugarDeselecionar: () -> Unit = {},
     /** Toque no pino de um aviso da comunidade: recebe o id do aviso. */
     onAvisoClick: (String) -> Unit = {},
+    /** Toque em espaço vazio do mapa (nenhum pino tocado): fecha o cartão do aviso, por exemplo. */
+    onMapaVazioClick: () -> Unit = {},
     onBoundingBoxChanged: (GeoBox) -> Unit = {},
     onUserGesture: () -> Unit = {},
 ) {
@@ -264,6 +266,7 @@ fun HunterMap(
     val latestLugarSelecionado by rememberUpdatedState(lugarSelecionadoId)
     val latestLugarDeselect by rememberUpdatedState(onLugarDeselecionar)
     val latestAvisoClick by rememberUpdatedState(onAvisoClick)
+    val latestMapaVazio by rememberUpdatedState(onMapaVazioClick)
     val latestBoxChanged by rememberUpdatedState(onBoundingBoxChanged)
     val smoother = remember { MotionSmoother() }
     // Verdadeiro enquanto o laço por quadro roda: o onCameraIdle (que dispararia 60x/s) é ignorado.
@@ -346,6 +349,7 @@ fun HunterMap(
                 }
                 // Toque em espaço vazio com um lugar escolhido: desmarca (sem consumir o toque).
                 if (latestLugarSelecionado != null) latestLugarDeselect()
+                latestMapaVazio()
                 false
             }
             m.addOnCameraIdleListener {

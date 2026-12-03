@@ -68,6 +68,9 @@ class AvisosViewModel(
     private val etags = HashMap<String, String>()
     private var polling: Job? = null
 
+    /** Muda a cada [limpar] (saída da conta): resposta de escrita que chega depois é de outra sessão e é descartada. */
+    private var geracao = 0
+
     /** Agora (ms) do relógio do ViewModel; a tela usa para "há N min" e o anel de antigo. */
     fun agoraMs(): Long = clock()
 
@@ -94,6 +97,7 @@ class AvisosViewModel(
 
     /** Saiu da conta (ou o servidor não está configurado): para e esquece tudo. */
     fun limpar() {
+        geracao++
         parar()
         porQuadrado.clear()
         etags.clear()
@@ -131,10 +135,13 @@ class AvisosViewModel(
 
     fun avisar(tipo: TipoAviso, lat: Double, lon: Double) {
         if (_enviando.value) return
+        val minha = geracao
         scope.launch {
             _enviando.value = true
             try {
-                when (val r = escrever { api.criar(tipo, lat, lon) }) {
+                val r = escrever { api.criar(tipo, lat, lon) }
+                if (minha != geracao) return@launch
+                when (r) {
                     is ResultadoEscrita.Ok -> {
                         r.aviso?.let(::guardar)
                         emitir(if (r.existente) AVISO_MSG_EXISTENTE else AVISO_MSG_ENVIADO)
@@ -150,10 +157,13 @@ class AvisosViewModel(
     /** [lat]/[lon] é a posição do aparelho (o servidor confere os 2 km). */
     fun votar(id: String, voto: Voto, lat: Double, lon: Double) {
         if (_enviando.value) return
+        val minha = geracao
         scope.launch {
             _enviando.value = true
             try {
-                when (val r = escrever { api.votar(id, voto, lat, lon) }) {
+                val r = escrever { api.votar(id, voto, lat, lon) }
+                if (minha != geracao) return@launch
+                when (r) {
                     is ResultadoEscrita.Ok -> when {
                         r.removido -> {
                             remover(id)
@@ -191,7 +201,11 @@ class AvisosViewModel(
         ResultadoEscrita.Suspenso -> AVISO_MSG_SUSPENSO
         ResultadoEscrita.SemSessao -> AVISO_MSG_SEM_SESSAO
         ResultadoEscrita.Longe -> AVISO_MSG_LONGE
-        is ResultadoEscrita.Falha -> if (r.motivo == "indisponivel_temporario") AVISO_MSG_INDISPONIVEL else AVISO_MSG_SEM_REDE
+        is ResultadoEscrita.Falha -> when (r.motivo) {
+            "indisponivel_temporario" -> AVISO_MSG_INDISPONIVEL
+            "sem_rede" -> AVISO_MSG_SEM_REDE
+            else -> AVISO_MSG_FALHOU // 400, 404 na criação, resposta inválida...: não é culpa da internet
+        }
         is ResultadoEscrita.Ok -> AVISO_MSG_ENVIADO
     }
 

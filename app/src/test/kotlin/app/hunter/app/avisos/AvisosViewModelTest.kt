@@ -3,6 +3,7 @@ package app.hunter.app.avisos
 import app.hunter.nav.avisos.AvisoComunitario
 import app.hunter.nav.avisos.TipoAviso
 import app.hunter.nav.avisos.Voto
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -21,6 +22,8 @@ private class FakeAvisosApi : AvisosApi {
     var escrita: ResultadoEscrita = ResultadoEscrita.Falha("sem_rede")
     val criados = mutableListOf<TipoAviso>()
     val votos = mutableListOf<Pair<String, Voto>>()
+    /** Se não nulo, criar/votar esperam por ele (escrita "em andamento"). */
+    var portao: CompletableDeferred<Unit>? = null
 
     override suspend fun listar(cell: String, etag: String?): ResultadoLista {
         pedidos += cell to etag
@@ -29,11 +32,13 @@ private class FakeAvisosApi : AvisosApi {
 
     override suspend fun criar(tipo: TipoAviso, lat: Double, lon: Double): ResultadoEscrita {
         criados += tipo
+        portao?.await()
         return escrita
     }
 
     override suspend fun votar(id: String, voto: Voto, lat: Double, lon: Double): ResultadoEscrita {
         votos += id to voto
+        portao?.await()
         return escrita
     }
 }
@@ -165,6 +170,10 @@ class AvisosViewModelTest {
         r.vm.avisar(TipoAviso.BLITZ, lat, lon)
         r.api.escrita = ResultadoEscrita.Falha("indisponivel_temporario")
         r.vm.avisar(TipoAviso.BLITZ, lat, lon)
+        r.api.escrita = ResultadoEscrita.Falha("http_400")
+        r.vm.avisar(TipoAviso.BLITZ, lat, lon)
+        r.api.escrita = ResultadoEscrita.Falha("http_404")
+        r.vm.avisar(TipoAviso.BLITZ, lat, lon)
         assertEquals(
             listOf(
                 "Muitos avisos seguidos. Tente de novo em 2 min",
@@ -173,6 +182,8 @@ class AvisosViewModelTest {
                 "Entre na sua conta para avisar",
                 "Não foi possível enviar. Confira a internet",
                 "Serviço indisponível agora. Tente de novo em instantes",
+                "Não foi possível enviar o aviso. Tente de novo.",
+                "Não foi possível enviar o aviso. Tente de novo.",
             ),
             r.msgs,
         )
@@ -221,5 +232,71 @@ class AvisosViewModelTest {
         advanceTimeBy(60_001)
         assertEquals(listOf(c), r.vm.avisos.value)
         r.vm.parar()
+    }
+
+    @Test
+    fun `limpar no meio de uma escrita descarta o resultado da conta anterior`() = runTest {
+        val r = rig()
+        val a = aviso("a")
+        r.api.listas += ResultadoLista.Novo(listOf(a), "\"e1\"")
+        r.vm.iniciarPolling { lat to lon }
+        val portao = CompletableDeferred<Unit>()
+        r.api.portao = portao
+        r.api.escrita = ResultadoEscrita.Ok(a.copy(sim = 2, meuVoto = Voto.SIM), removido = false, existente = false)
+        r.vm.votar(a.id, Voto.SIM, lat, lon)
+        assertTrue(r.vm.enviando.value)
+        r.vm.limpar() // saiu da conta com o voto a caminho
+        portao.complete(Unit)
+        assertTrue(r.vm.avisos.value.isEmpty())
+        assertTrue(r.msgs.isEmpty())
+        assertFalse(r.vm.enviando.value)
+
+        // O mesmo para a criação.
+        val p2 = CompletableDeferred<Unit>()
+        r.api.portao = p2
+        r.vm.avisar(TipoAviso.BLITZ, lat, lon)
+        r.vm.limpar()
+        p2.complete(Unit)
+        assertTrue(r.vm.avisos.value.isEmpty())
+        assertTrue(r.msgs.isEmpty())
+    }
+
+    @Test
+    fun `no maximo 4 quadrados e quem sai do raio perde lista e ETag`() = runTest {
+        val r = rig()
+        // Na quina de quatro quadrados: os quatro são pedidos.
+        val quina = -24.0 to -47.0
+        var centro = quina
+        val quatro = listOf("-25:-48", "-25:-47", "-24:-48", "-24:-47")
+        quatro.forEach { c ->
+            r.api.listas += ResultadoLista.Novo(listOf(AvisoComunitario("$c:x", TipoAviso.BURACO, -24.0, -47.0, 1L, 1L, 1, 0, null)), "\"$c\"")
+        }
+        r.vm.iniciarPolling { centro }
+        try {
+            quatroQuadrados(r, quatro) { centro = it }
+        } finally {
+            r.vm.parar() // falha de asserção não deixa o polling rodando para sempre no relógio do teste
+        }
+    }
+
+    private fun TestScope.quatroQuadrados(r: Rig, quatro: List<String>, mover: (Pair<Double, Double>) -> Unit) {
+        assertEquals(quatro.toSet(), r.api.pedidos.map { it.first }.toSet())
+        assertEquals(4, r.api.pedidos.size)
+        assertEquals(4, r.vm.avisos.value.size)
+
+        // Anda para o meio de um quadrado: só ele fica (com ETag); os outros três saem da memória.
+        mover(lat to lon)
+        advanceTimeBy(60_001)
+        assertEquals(cell to "\"$cell\"", r.api.pedidos.last())
+        assertEquals(listOf("$cell:x"), r.vm.avisos.value.map { it.id })
+
+        // Volta à quina: os três esquecidos são pedidos sem ETag (nada de 304 sem lista guardada).
+        r.api.pedidos.clear()
+        mover(-24.0 to -47.0)
+        advanceTimeBy(60_000)
+        val etags = r.api.pedidos.toMap()
+        assertEquals(4, etags.size)
+        assertEquals("\"$cell\"", etags[cell])
+        (quatro - cell).forEach { assertEquals(null, etags[it]) }
     }
 }
