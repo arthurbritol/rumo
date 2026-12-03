@@ -5,6 +5,9 @@ import app.hunter.nearby.ClientMessage
 import app.hunter.nearby.Distancia
 import app.hunter.nearby.Parada
 import app.hunter.nearby.Preferencia
+import app.hunter.nearby.MotivoFim
+import app.hunter.nearby.Participante
+import app.hunter.nearby.Ponto
 import app.hunter.nearby.ServerMessage
 import app.hunter.nearby.Ritmo
 import app.hunter.nearby.Veiculo
@@ -82,8 +85,11 @@ class NearbyBonecosViewModelTest {
         val invisivel = rig(invisivel = true)
         invisivel.vm.iniciarBonecos()
         invisivel.positions.tryEmit(centro)
+        invisivel.link.openedFlow.tryEmit("-21:-41")
         assertFalse(invisivel.vm.visivelAgora.value)
-        assertTrue(invisivel.link.connects.isEmpty())
+        assertEquals(1, invisivel.link.connects.size) // invisível continua vendo os outros
+        assertTrue(invisivel.link.sent.none { it.first == ClientMessage.Visivel(true) })
+        assertTrue(ClientMessage.Visivel(false) to "-21:-41" in invisivel.link.sent)
 
         val ok = rig()
         ok.vm.iniciarBonecos()
@@ -168,28 +174,162 @@ class NearbyBonecosViewModelTest {
     }
 
     @Test
-    fun `alternar invisivel manda visivel false e desconecta tudo`() = runTest {
+    fun `alternar invisivel manda visivel false, para de publicar e continua vendo`() = runTest {
         val r = rig()
-        r.abrirCentro()
+        r.vm.iniciarBonecos()
+        r.positions.tryEmit(rapido(centro))
+        r.link.openedFlow.tryEmit("-21:-41")
+        r.leitor.openedFlow.tryEmit("-21:-41")
         r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Vizinhos(listOf(boneco("a")))))
+        advanceTimeBy(3_000)
         r.vm.alternarInvisivel()
         assertTrue(r.prefs.invisivel)
         assertTrue(r.vm.invisivel.value)
         assertFalse(r.vm.visivelAgora.value)
-        assertTrue(r.link.sent.any { it.first == ClientMessage.Visivel(false) })
-        assertTrue(r.link.disconnects >= 1)
-        assertTrue(r.leitor.disconnects >= 1)
-        assertTrue(r.vm.bonecos.value.isEmpty())
-        val enviadas = r.link.sent.size
-        advanceTimeBy(60_000)
-        r.positions.tryEmit(centro)
-        assertEquals(enviadas, r.link.sent.size) // invisível não publica nada
+        assertEquals(ClientMessage.Visivel(false) to "-21:-41", r.link.sent.last { it.first is ClientMessage.Visivel })
+        assertEquals(0, r.link.disconnects)
+        assertEquals(0, r.leitor.disconnects)
+        assertEquals(listOf("a"), r.vm.bonecos.value.map { it.sessao }) // continua vendo os outros
+        // Não publica mais (15 s andando passariam): nenhuma posição antes do ritmo de leitura.
+        val posicoesAntes = r.link.posicoes("-21:-41").size
+        advanceTimeBy(20_000)
+        r.positions.tryEmit(rapido(centro))
+        assertEquals(posicoesAntes, r.link.posicoes("-21:-41").size)
+        // A posição de leitura (só para o filtro de distância) continua, a cada 60 s.
+        advanceTimeBy(40_000)
+        r.positions.tryEmit(rapido(centro))
+        assertEquals(posicoesAntes + 1, r.link.posicoes("-21:-41").size)
+        assertTrue(r.leitor.posicoes(null).isNotEmpty())
 
+        advanceTimeBy(3_000)
         r.vm.alternarInvisivel()
         assertFalse(r.prefs.invisivel)
+        assertTrue(r.vm.visivelAgora.value)
+        assertEquals(ClientMessage.Visivel(true) to "-21:-41", r.link.sent.last { it.first is ClientMessage.Visivel })
+        assertEquals(1, r.link.connects.size) // as mesmas conexões
+    }
+
+    @Test
+    fun `ficar invisivel com os bonecos na tela desliga o rolê sem desconectar`() = runTest {
+        val r = rig()
+        r.abrirCentro()
+        r.vm.ligar(pref)
+        r.vm.alternarInvisivel()
+        assertEquals(NearbyUiState.Desligado(), r.vm.estado.value)
+        assertEquals(0, r.link.disconnects)
+        assertEquals(ClientMessage.Parar, r.link.sent.last { it.first == ClientMessage.Parar }.first)
+    }
+
+    @Test
+    fun `invisivel em encontro continua no encontro ate ele acabar`() = runTest {
+        val r = rig()
+        r.abrirCentro()
+        r.vm.ligar(pref)
+        r.vm.proporPonto(-20.6, -40.5, 2)
+        val id = "0123456789abcdef"
+        val enc = ServerMessage.Encontro(
+            id, Ponto(-20.6, -40.5), 0, "eu1",
+            listOf(
+                Participante("eu1", null, null, false, null, null, false),
+                Participante("outro1", null, null, false, null, null, false),
+            ),
+        )
+        r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", enc))
+        assertIs<EncontroUiState.Ativo>(r.vm.encontro.value)
+        r.vm.alternarInvisivel()
+        assertIs<EncontroUiState.Ativo>(r.vm.encontro.value) // continua no encontro
+        assertTrue(r.link.sent.none { it.first == ClientMessage.Cancelar })
+        assertTrue(r.vm.estado.value !is NearbyUiState.Desligado)
+        assertEquals(0, r.link.disconnects)
+        // Nada de `procurar` de novo enquanto invisível (o servidor recusaria).
+        val procuras = r.link.sent.count { it.first is ClientMessage.Procurar }
+        r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Erro("nao_procurando")))
+        assertEquals(procuras, r.link.sent.count { it.first is ClientMessage.Procurar })
+        // O encontro acaba: aí a busca para (o cartão de fim continua).
+        r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Fim(id, MotivoFim.CHEGARAM)))
+        assertEquals(NearbyUiState.Desligado(), r.vm.estado.value)
+        assertEquals(EncontroUiState.Encerrado(MotivoFim.CHEGARAM), r.vm.encontro.value)
+        assertEquals(0, r.link.disconnects)
+    }
+
+    @Test
+    fun `mesma pessoa em dois quadrados aparece uma vez so`() = runTest {
+        val r = rig()
+        r.vm.iniciarBonecos()
+        r.positions.tryEmit(quina)
+        r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Vizinhos(listOf(boneco("a")))))
+        r.link.eventFlow.tryEmit(NearbyEvent("-22:-42", ServerMessage.Vizinhos(listOf(boneco("b", procurando = true)))))
+        assertEquals(listOf("b"), r.vm.bonecos.value.map { it.sessao }) // fica a que procura
+        // Duas pessoas no mesmo quadrado, no mesmo lugar: as duas aparecem.
+        r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Vizinhos(listOf(boneco("a"), boneco("c")))))
+        assertEquals(2, r.vm.bonecos.value.size)
+        // Moto e carro no mesmo lugar não se juntam.
+        r.leitor.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Vizinhos(listOf(boneco("d", Veiculo.CARRO)))))
+        assertEquals(3, r.vm.bonecos.value.size)
+    }
+
+    @Test
+    fun `bloquear uma copia esconde o grupo todo`() = runTest {
+        val r = rig()
+        r.vm.iniciarBonecos()
+        r.positions.tryEmit(quina)
+        r.link.openedFlow.tryEmit("-21:-41")
+        r.link.openedFlow.tryEmit("-22:-42")
+        r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Vizinhos(listOf(boneco("a")))))
+        r.link.eventFlow.tryEmit(NearbyEvent("-22:-42", ServerMessage.Vizinhos(listOf(boneco("b")))))
+        assertEquals(1, r.vm.bonecos.value.size)
+        r.vm.bloquear("b")
+        assertTrue(r.vm.bonecos.value.isEmpty())
+    }
+
+    @Test
+    fun `cheio nao conta como visivel`() = runTest {
+        val r = rig()
+        r.abrirCentro()
+        assertTrue(r.vm.visivelAgora.value)
+        r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Erro("cheio")))
+        assertFalse(r.vm.visivelAgora.value)
+    }
+
+    @Test
+    fun `espera de uma proposta nao e tomada pelos bonecos`() = runTest {
+        val r = rig()
+        r.abrirCentro()
+        r.vm.ligar(pref)
+        r.vm.proporPonto(-20.6, -40.5, 2)
+        r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Erro("espera", restanteMs = 5_000)))
+        assertEquals(EncontroUiState.Nenhum, r.vm.encontro.value) // a proposta recebeu o erro
+        assertTrue(r.vm.aviso.value != null)
+    }
+
+    @Test
+    fun `indisponivel logo depois de bloquear nao pausa os bonecos`() = runTest {
+        val r = rig()
+        r.abrirCentro()
+        val sessao = "0123456789abcdef"
+        r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Vizinhos(listOf(boneco(sessao)))))
+        r.vm.bloquear(sessao)
+        r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Ok("bloqueio")))
+        advanceTimeBy(5_000)
+        r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Erro("indisponivel")))
+        assertTrue(r.vm.visivelAgora.value)
+        assertEquals(0, r.link.disconnects)
+    }
+
+    @Test
+    fun `pausa continua valendo depois de sair e voltar ao mapa`() = runTest {
+        val r = rig()
+        r.abrirCentro()
+        r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Erro("indisponivel")))
+        r.vm.pararBonecos()
+        advanceTimeBy(60_000)
+        r.vm.iniciarBonecos() // ainda na pausa: nada conecta
+        r.positions.tryEmit(centro)
+        assertEquals(1, r.link.connects.size)
+        advanceTimeBy(10 * 60_000L)
         r.positions.tryEmit(centro)
         assertTrue(r.vm.visivelAgora.value)
-        assertEquals(2, r.link.connects.size) // reconectou
+        assertEquals(2, r.link.connects.size)
     }
 
     @Test

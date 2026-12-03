@@ -2,6 +2,7 @@ package app.hunter.app.nearby
 
 import app.hunter.model.Geo
 import app.hunter.nearby.Veiculo
+import app.hunter.nearby.Vizinho
 import app.hunter.nearby.cellId
 import app.hunter.nearby.cellsInRadius
 
@@ -49,6 +50,38 @@ fun leituraDevida(ultimoMs: Long?, ultimoLat: Double, ultimoLon: Double, agoraMs
     val passou = agoraMs - ultimoMs
     if (passou < PISO_POSICAO_MS) return false
     return passou >= LEITURA_INTERVALO_MS || Geo.distanceM(ultimoLat, ultimoLon, lat, lon) >= LEITURA_DISTANCIA_M
+}
+
+/** Distância abaixo da qual dois bonecos de quadrados diferentes (mesmo veículo) são a mesma pessoa. */
+const val MESMA_PESSOA_M = 25.0
+
+/** Um boneco como chegou de uma conexão: [origem] identifica a Celula (quadrado e tipo); [proprio] é do próprio tipo. */
+data class EntradaDeBoneco(val vizinho: Vizinho, val origem: String, val proprio: Boolean)
+
+/**
+ * Junta as listas de todas as conexões numa lista de bonecos. Mesma sessão vale uma vez (a última). Quem procura rolê
+ * perto da divisa está em mais de um quadrado com sessões diferentes, mas na mesma posição aproximada (o desvio é por
+ * pessoa e dia): entradas de quadrados diferentes, mesmo veículo, a até [MESMA_PESSOA_M] viram um grupo, e fica uma
+ * (a que procura, depois a do próprio tipo). Se alguma sessão do grupo foi bloqueada, o grupo todo some.
+ */
+fun juntarBonecos(entradas: List<EntradaDeBoneco>, bloqueadas: Set<String>): List<Vizinho> {
+    val porSessao = LinkedHashMap<String, EntradaDeBoneco>()
+    for (e in entradas) {
+        porSessao.remove(e.vizinho.sessao)
+        porSessao[e.vizinho.sessao] = e
+    }
+    val grupos = ArrayList<MutableList<EntradaDeBoneco>>()
+    for (e in porSessao.values) {
+        val v = e.vizinho
+        val grupo = grupos.firstOrNull { g ->
+            g.none { it.origem == e.origem } && g.first().vizinho.veiculo == v.veiculo &&
+                Geo.distanceM(g.first().vizinho.lat, g.first().vizinho.lon, v.lat, v.lon) <= MESMA_PESSOA_M
+        }
+        if (grupo != null) grupo += e else grupos += mutableListOf(e)
+    }
+    return grupos
+        .filter { g -> g.none { it.vizinho.sessao in bloqueadas } }
+        .map { g -> (g.firstOrNull { it.vizinho.procurando } ?: g.firstOrNull { it.proprio } ?: g.first()).vizinho }
 }
 
 /** Folga para trocar o quadrado onde publica: só muda depois de entrar [FOLGA_CASA_KM] no quadrado novo. */
