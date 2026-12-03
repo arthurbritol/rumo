@@ -689,7 +689,7 @@ fun MapScreen(
                 Modifier
                     .align(Alignment.BottomEnd)
                     .windowInsetsPadding(seguros.only(WindowInsetsSides.End + WindowInsetsSides.Bottom))
-                    .padding(end = 16.dp, bottom = controlsBottom),
+                    .padding(end = 16.dp, bottom = if (landscape) 72.dp else controlsBottom), // paisagem: acima de Mudo/Encerrar
             )
         }
         if (em.botoesFlutuantes && (landscape || !em.busca)) {
@@ -718,7 +718,7 @@ fun MapScreen(
                             em.colunaLateral -> em.larguraColunaDp.dp + 12.dp
                             else -> 16.dp
                         },
-                        bottom = if (landscape && navigating) 92.dp else controlsBottom,
+                        bottom = if (landscape && navigating) 84.dp else controlsBottom, // paisagem: acima da pílula de velocidade
                     ),
             )
         }
@@ -726,7 +726,8 @@ fun MapScreen(
         // ----- Selo do limite da via -----
         // Só navegando e com limite conhecido. Fica acima do cartão de perigo (mesmo canto, embaixo à esquerda), sem tocar a
         // velocidade/barra (embaixo), o banner (topo) nem os botões (direita).
-        if (navigating) {
+        // Em paisagem navegando o limite vive dentro da pílula de velocidade (embaixo à esquerda).
+        if (navigating && !landscape) {
             val limiteVia = limiteParaSelo(nav.limites, nav.progress?.alongM)
             if (limiteVia != null) {
                 val kmhAtual = rec.lastPoint?.speedMps?.let { it * 3.6 }
@@ -736,7 +737,7 @@ fun MapScreen(
                     Modifier
                         .align(Alignment.BottomStart)
                         .windowInsetsPadding(seguros.only(WindowInsetsSides.Start + WindowInsetsSides.Bottom))
-                        .padding(start = 16.dp, bottom = (if (landscape) 92.dp else controlsBottom) + (if (acimaDoPerigo) (if (alerta?.acimaDoLimite == true) 106.dp else 88.dp) else 0.dp)),
+                        .padding(start = 16.dp, bottom = controlsBottom + (if (acimaDoPerigo) (if (alerta?.acimaDoLimite == true) 106.dp else 88.dp) else 0.dp)),
                     estimado = limiteVia.estimado,
                 )
             }
@@ -745,23 +746,54 @@ fun MapScreen(
         // ----- Navegação -----
         if (navigating) {
             val stopNav = { TrackingService.stop(context); vm.stopNavigationNow() }
-            if (el.bannerManobra) {
-                NavBannerCompact(
-                    vm,
-                    // Em paisagem fica estreito no canto esquerdo (o mapa ocupa o resto); em retrato, largura total.
-                    (if (landscape) Modifier.align(Alignment.TopStart).widthIn(max = 400.dp) else Modifier.align(Alignment.TopCenter))
-                        .windowInsetsPadding(seguros.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                )
-            }
-            if (el.barraInferior) {
-                // Respeita a barra de gestos/navegação do sistema (antes a barra podia ficar por baixo dela).
-                NavBarCompact(
-                    vm, onStop = stopNav,
-                    modifier = (if (landscape) Modifier.align(Alignment.BottomStart).widthIn(max = 440.dp) else Modifier.align(Alignment.BottomCenter))
-                        .windowInsetsPadding(seguros.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                        .padding(8.dp),
-                )
+            if (landscape) {
+                // Paisagem (arranjo C): faixa fina no topo (sem cobrir a coluna de botões da direita), pílula de velocidade + limite
+                // embaixo à esquerda e Mudo/Encerrar embaixo à direita; o mapa fica livre no meio.
+                val voiceL by vm.voice.collectAsStateWithLifecycle()
+                var confirmL by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+                val kmhL = ((rec.lastPoint?.speedMps ?: 0f) * 3.6f)
+                val limiteL = limiteParaSelo(nav.limites, nav.progress?.alongM)
+                if (el.bannerManobra) {
+                    NavTopoPaisagem(
+                        vm,
+                        Modifier.align(Alignment.TopStart)
+                            .windowInsetsPadding(seguros.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                            .padding(start = 8.dp, top = 8.dp, end = 72.dp),
+                    )
+                }
+                if (el.barraInferior) {
+                    NavPilulaVelocidade(
+                        kmhL.toInt(), limiteL, excedeu(kmhL.toDouble(), limiteL?.kmh?.takeIf { !limiteL.estimado }),
+                        Modifier.align(Alignment.BottomStart)
+                            .windowInsetsPadding(seguros.only(WindowInsetsSides.Start + WindowInsetsSides.Bottom))
+                            .padding(start = 16.dp, bottom = 12.dp),
+                    )
+                    NavBotoesPaisagem(
+                        voiceL, vm::toggleVoice, { confirmL = true },
+                        Modifier.align(Alignment.BottomEnd)
+                            .windowInsetsPadding(seguros.only(WindowInsetsSides.Bottom + WindowInsetsSides.End))
+                            .padding(end = 16.dp, bottom = 16.dp),
+                    )
+                    ConfirmStopDialog(confirmL, onConfirm = { confirmL = false; stopNav() }, onDismiss = { confirmL = false })
+                }
+            } else {
+                if (el.bannerManobra) {
+                    NavBannerCompact(
+                        vm,
+                        Modifier.align(Alignment.TopCenter)
+                            .windowInsetsPadding(seguros.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                    )
+                }
+                if (el.barraInferior) {
+                    // Respeita a barra de gestos/navegação do sistema (antes a barra podia ficar por baixo dela).
+                    NavBarCompact(
+                        vm, onStop = stopNav,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                            .windowInsetsPadding(seguros.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                            .padding(8.dp),
+                    )
+                }
             }
             if (nav.arrived) {
                 AlertDialog(
@@ -1324,12 +1356,12 @@ private fun NavSpeed(kmh: Int, tamanho: Int = 32) {
 }
 
 @Composable
-private fun NavVoiceToggle(voice: Boolean, onClick: () -> Unit) {
+private fun NavVoiceToggle(voice: Boolean, onClick: () -> Unit, tamanho: Dp = 48.dp) {
     Surface(
         onClick = onClick,
         shape = CircleShape,
         color = if (voice) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-        modifier = Modifier.size(48.dp),
+        modifier = Modifier.size(tamanho),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(
@@ -1342,9 +1374,9 @@ private fun NavVoiceToggle(voice: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun NavStopButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun NavStopButton(onClick: () -> Unit, modifier: Modifier = Modifier, altura: Dp = 48.dp) {
     Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), color = Bad, modifier = modifier) {
-        Box(Modifier.height(48.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.height(altura).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
             Text("Encerrar", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
         }
     }
@@ -1420,6 +1452,58 @@ private fun PerigoCard(a: app.hunter.nav.perigos.AlertaPerigo, modifier: Modifie
                 }
             }
         }
+    }
+}
+
+/** Paisagem: faixa fina no topo, uma linha só (manobra, distância, via em 1 linha com elipse, chegada e tempo · km). */
+@Composable
+private fun NavTopoPaisagem(vm: HunterViewModel, modifier: Modifier) {
+    val nav by vm.nav.collectAsStateWithLifecycle()
+    val p = nav.progress
+    NavSurface(modifier.fillMaxWidth()) {
+        if (nav.rerouting || p == null) {
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) { NavWaiting(nav.rerouting) }
+        } else {
+            Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier.size(40.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center,
+                ) { ManeuverGlyph(p.upcoming.type, 28.dp, MaterialTheme.colorScheme.onPrimary) }
+                Text(fmtDist(p.distanceToUpcomingM), fontSize = 22.sp, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
+                Text(
+                    p.upcoming.instruction, style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(fmtArrival(p.remainingS), fontSize = 18.sp, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
+                    Text(
+                        "${fmtEta(p.remainingS)} · ${fmtDist(p.remainingM)}",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Paisagem: pílula embaixo à esquerda com a velocidade (grande) e, havendo, o selo do limite (real ou estimado). */
+@Composable
+private fun NavPilulaVelocidade(kmh: Int, limite: LimiteExibido?, excedendo: Boolean, modifier: Modifier = Modifier) {
+    NavSurface(modifier, shape = RoundedCornerShape(50)) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            NavSpeed(kmh, tamanho = 34)
+            if (limite != null) LimiteSelo(limite.kmh, excedendo, estimado = limite.estimado, tamanho = 46.dp)
+        }
+    }
+}
+
+/** Paisagem: Mudo/Voz e Encerrar pequenos, embaixo à direita. */
+@Composable
+private fun NavBotoesPaisagem(voice: Boolean, onVoice: () -> Unit, onStop: () -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        NavVoiceToggle(voice, onVoice, tamanho = 40.dp)
+        NavStopButton(onStop, altura = 40.dp)
     }
 }
 
