@@ -179,6 +179,8 @@ fun MapScreen(
     val nearbyAvailable = BuildConfig.NEARBY_URL.isNotBlank() && signedIn && roleOk
     val nearbyState by nearbyVm.estado.collectAsStateWithLifecycle()
     val nearbyRiders = (nearbyState as? NearbyUiState.Procurando)?.vizinhos.orEmpty()
+    // Bonecos por perto (moto e carro, de todas as conexões): substituem as motos anônimas no mapa.
+    val bonecos by nearbyVm.bonecos.collectAsStateWithLifecycle()
     val nearbyPref by nearbyVm.preferencia.collectAsStateWithLifecycle()
     var showNearbySheet by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     // Girar o celular recria a atividade: sobrevivem a moto/proposta tocada, o ponto marcado, a folha de rolê, a busca ligada
@@ -327,6 +329,27 @@ fun MapScreen(
             lifecycle.addObserver(obs)
             if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) iniciar()
             onDispose { lifecycle.removeObserver(obs); avisosVm.parar() }
+        }
+    }
+
+    // Bonecos por perto: publica e lê só com o mapa à vista (ou navegação), o app na tela, conta e localização.
+    // A explicação única e o "Invisível" ficam no NearbyViewModel (sem aceite, nada é publicado).
+    val bonecosDisponivel = BuildConfig.NEARBY_URL.isNotBlank() && signedIn && (hasLocation || locationOk)
+    DisposableEffect(bonecosDisponivel, mapaVisivel, lifecycle) {
+        if (!bonecosDisponivel || !mapaVisivel) {
+            nearbyVm.pararBonecos()
+            onDispose {}
+        } else {
+            val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+                when (e) {
+                    androidx.lifecycle.Lifecycle.Event.ON_START -> nearbyVm.iniciarBonecos()
+                    androidx.lifecycle.Lifecycle.Event.ON_STOP -> nearbyVm.pararBonecos()
+                    else -> {}
+                }
+            }
+            lifecycle.addObserver(obs)
+            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) nearbyVm.iniciarBonecos()
+            onDispose { lifecycle.removeObserver(obs); nearbyVm.pararBonecos() }
         }
     }
 
@@ -708,7 +731,7 @@ fun MapScreen(
             modifier = Modifier.fillMaxSize(),
             me = live,
             friends = friends,
-            nearby = nearbyRiders,
+            nearby = bonecos,
             proposals = nearbyProposals,
             encounterPoint = activeEncounter?.encontro?.ponto ?: proposalPoint?.let { Ponto(it.lat, it.lon) },
             encounterPointLabel = if (activeEncounter != null) "Ponto do encontro" else "Ponto escolhido",

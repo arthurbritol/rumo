@@ -200,10 +200,12 @@ fun NearbyRiderCard(
             }
             IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Fechar", Modifier.size(20.dp)) }
         }
-        Text(
-            "${vizinho.preferencia.ritmo.rotulo} · ${vizinho.preferencia.distancia.rotulo} · ${vizinho.preferencia.parada.rotulo}",
-            style = MaterialTheme.typography.bodyLarge,
-        )
+        vizinho.preferencia?.let { pref ->
+            Text(
+                "${pref.ritmo.rotulo} · ${pref.distancia.rotulo} · ${pref.parada.rotulo}",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+        }
         if (vizinho.combina) {
             Surface(
                 shape = RoundedCornerShape(50),

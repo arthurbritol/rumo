@@ -60,6 +60,8 @@ sealed interface EncontroUiState {
 const val NEARBY_AVISO_ENTRAR = "Entre na sua conta para procurar rolê"
 const val NEARBY_AVISO_SERVICO = "Não foi possível manter a busca em segundo plano"
 const val NEARBY_AVISO_LOCALIZACAO = "Permita a localização para procurar rolê"
+const val NEARBY_AVISO_VISIBILIDADE = "Ligue a visibilidade para procurar rolê"
+const val NEARBY_AVISO_CHEIO = "Muitas pessoas na região: você não aparece no mapa agora"
 
 /**
  * Liga e desliga a procura por rolê: conecta os quadrados do raio, anuncia a preferência (`procurar`) e a posição
@@ -91,6 +93,10 @@ class NearbyViewModel(
     var convidarAmigo: suspend (String) -> ConviteDeEncontro = { ConviteDeEncontro.FALHOU },
     /** Emite falso quando o tipo do veículo ativo muda (troca de veículo, até vinda da sincronização): o rolê desliga, porque cada tipo tem a sua Celula. */
     rolePermitido: Flow<Boolean> = emptyFlow(),
+    /** Bonecos por perto: leitor do tipo oposto de veículo (`ro=1`); sem ele, só os do próprio tipo. */
+    private val leitor: NearbyLink? = null,
+    /** Explicação aceita e "invisível" (só no aparelho). O padrão em memória nunca aceitou: ninguém aparece. */
+    private val visibilidade: VisibilidadePrefs = VisibilidadePrefs.emMemoria(),
 ) : ViewModel() {
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -174,11 +180,76 @@ class NearbyViewModel(
     private var openedJob: Job? = null
     private var openedEncJob: Job? = null
     private var debounceJob: Job? = null
+    private var leitorEventsJob: Job? = null
+    private var leitorOpenedJob: Job? = null
+
+    // ---- bonecos por perto ----
+
+    private val _invisivel = MutableStateFlow(visibilidade.invisivel)
+
+    /** A chave "Invisível" (guardada no aparelho). */
+    val invisivel: StateFlow<Boolean> = _invisivel.asStateFlow()
+
+    private val _aceitouExplicacao = MutableStateFlow(visibilidade.aceitouExplicacao)
+
+    /** A explicação única dos bonecos já foi aceita (antes disso a pessoa não aparece). */
+    val aceitouExplicacao: StateFlow<Boolean> = _aceitouExplicacao.asStateFlow()
+
+    private val _visivelAgora = MutableStateFlow(false)
+
+    /** A pessoa está aparecendo para os outros agora: aceitou, não está invisível, mapa na tela, com conta e com posição. */
+    val visivelAgora: StateFlow<Boolean> = _visivelAgora.asStateFlow()
+
+    private val _bonecos = MutableStateFlow<List<Vizinho>>(emptyList())
+
+    /** Quem está por perto (moto e carro, procurando rolê ou só visível), de todas as conexões, sem repetir nem bloqueados. */
+    val bonecos: StateFlow<List<Vizinho>> = _bonecos.asStateFlow()
+
+    private val _avisoBonecos = MutableStateFlow<String?>(null)
+
+    /** Aviso dos bonecos (ex.: [NEARBY_AVISO_CHEIO]); nulo quando está tudo certo. */
+    val avisoBonecos: StateFlow<String?> = _avisoBonecos.asStateFlow()
+
+    /** Mapa à vista (ou navegação) com o app na tela: a tela liga e desliga por [iniciarBonecos]/[pararBonecos]. */
+    private var naTela = false
+    private var bonecosSuspenso = false
+
+    /** Bonecos desligados no servidor (`indisponivel`): não publica nem lê até esta hora. */
+    private var bonecosPausaAte = 0L
+    private var pausaJob: Job? = null
+
+    /** Há conexões e coletas de eventos/posição rodando (rolê ou bonecos). */
+    private var coletando = false
+
+    /** Quadrado onde a pessoa publica o boneco; nos outros quadrados do próprio tipo ela só olha. */
+    private var casa: String? = null
+
+    /** A casa respondeu `cheio`: só olha até esta hora e depois tenta aparecer de novo. */
+    private var casaCheiaAte = 0L
+    private val abertas = mutableSetOf<String>()
+    private var cellsOpostas: Set<String> = emptySet()
+    private val abertasOpostas = mutableSetOf<String>()
+    private val listasProprias = LinkedHashMap<String, List<Vizinho>>()
+    private val listasOpostas = LinkedHashMap<String, List<Vizinho>>()
+    private var pubUltimoMs: Long? = null
+    private var leituraUltimoMs: Long? = null
+    private var leituraLat = 0.0
+    private var leituraLon = 0.0
+    private val visivelEnviadoEm = mutableMapOf<String, Long>()
+    private val reprepararJobs = mutableMapOf<String, Job>()
+    private val tentativasInvisivel = mutableMapOf<String, Int>()
 
     init {
         scope.launch { stopRequests.collect { desligar() } }
         scope.launch { startFailures.collect { parar(NEARBY_AVISO_SERVICO) } }
-        scope.launch { rolePermitido.collect { if (!it) desligar() } }
+        scope.launch {
+            rolePermitido.collect {
+                if (!it) {
+                    desligar()
+                    reconectarBonecos() // cada tipo tem a sua Celula: os bonecos refazem as conexões no tipo novo
+                }
+            }
+        }
     }
 
     fun ligar(p: Preferencia) {
@@ -187,11 +258,20 @@ class NearbyViewModel(
             _estado.value = NearbyUiState.Desligado(NEARBY_AVISO_ENTRAR)
             return
         }
+        // Procurar rolê exige estar visível (o servidor também recusa `procurar` de quem está invisível).
+        if (_invisivel.value) {
+            _estado.value = NearbyUiState.Desligado(NEARBY_AVISO_VISIBILIDADE)
+            return
+        }
+        // Com os bonecos já conectados, aproveita as conexões e a última posição.
+        val ultimo = if (coletando) lastPoint else null
         pref = p
         _preferencia.value = p
         state = NearbyState()
-        cells = emptySet()
-        lastPoint = null
+        if (!coletando) {
+            cells = emptySet()
+            lastPoint = null
+        }
         throttle = PositionThrottle(floorMs = PISO_ENVIO_MS)
         needProcurar = true
         conectou = false
@@ -200,21 +280,10 @@ class NearbyViewModel(
         zerarModeracao()
         _aviso.value = null
         _estado.value = NearbyUiState.Ligando
-        eventsJob = scope.launch { link.events.collect(::onEvent) }
-        openedJob = scope.launch { link.opened.collect(::onOpened) }
-        openedEncJob = scope.launch { link.openedEncounter.collect(::onOpenedEncounter) }
-        statusJob = scope.launch { link.status.collect(::onStatus) }
-        locationJob = scope.launch {
-            try {
-                positions().collect(::onPoint)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: SecurityException) {
-                parar(NEARBY_AVISO_LOCALIZACAO)
-            }
-        }
-        // Por último: se o serviço falhar na hora, `parar` roda aqui dentro e já encontra os jobs para cancelar.
+        iniciarColetas()
+        // Se o serviço falhar na hora, `parar` roda aqui dentro e já encontra os jobs para cancelar.
         onActive(true)
+        if (pref != null) ultimo?.let(::onPoint)
     }
 
     fun desligar() = parar(null)
@@ -235,25 +304,22 @@ class NearbyViewModel(
             _estado.value = NearbyUiState.Desligado(aviso)
             return
         }
-        link.send(ClientMessage.Parar)
-        link.disconnect() // fecha também a conexão extra do encontro: o servidor tira a pessoa dele
-        locationJob?.cancel()
-        statusJob?.cancel()
-        eventsJob?.cancel()
-        openedJob?.cancel()
-        openedEncJob?.cancel()
+        val bon = bonecosAtivos()
+        if (bon) {
+            // O boneco continua: as conexões ficam. Sai do encontro e da proposta explicitamente.
+            if (souProponente && (propondo || state.encontro != null)) encCell?.let { link.send(ClientMessage.Cancelar, it) }
+            link.send(ClientMessage.Parar) // quem está visível continua como boneco
+            for (c in cells) if (c != casa || casaCheiaAte != 0L) enviarVisivel(c, false) // nos outros, só olha
+            link.disconnectEncounter()
+        } else {
+            // As conexões (também a extra do encontro, o que tira a pessoa dele) fecham em `reconciliar`.
+            link.send(ClientMessage.Parar)
+        }
         debounceJob?.cancel()
-        locationJob = null
-        statusJob = null
-        eventsJob = null
-        openedJob = null
-        openedEncJob = null
         debounceJob = null
         pref = null
         _preferencia.value = null
         state = NearbyState() // não há `limpar`: um estado novo descarta as listas antigas
-        cells = emptySet()
-        lastPoint = null
         needProcurar = false
         conectou = false
         indisponivel = false
@@ -262,25 +328,42 @@ class NearbyViewModel(
         _aviso.value = null
         onActive(false)
         _estado.value = NearbyUiState.Desligado(aviso)
+        reconciliar()
     }
 
     private fun onPoint(p: TrackPoint) {
-        val atual = pref ?: return
+        val atual = pref
+        val bon = bonecosAtivos()
+        if (atual == null && !bon) {
+            if (coletando) reconciliar() // saiu da conta, pausa que começou etc.: fecha tudo
+            return
+        }
         lastPoint = p
-        val novas = cellsInRadius(p.latitude, p.longitude, atual.raioKm.toDouble())
+        _visivelAgora.value = bon
+        val casaAntes = casa
+        casa = if (bon) escolherCasa(casa, p.latitude, p.longitude) else null
+        val novas = cellsInRadius(p.latitude, p.longitude, atual?.raioKm?.toDouble() ?: RAIO_BONECOS_KM)
         if (novas != cells) {
             cells = novas
+            abertas.retainAll(novas)
+            visivelEnviadoEm.keys.retainAll(novas)
+            listasProprias.keys.retainAll(novas)
+            atualizarBonecos()
             state = state.semListas() // quadrados novos: listas de quadrados que saíram não valem mais
             // Quem propôs perde a proposta se o quadrado dela sai do raio (a conexão fecha e o servidor cancela).
             val enc = encCell
             if (souProponente && !usandoExtra && state.encontro != null && enc != null && enc !in novas) {
                 encId?.let { encerrarLocal(it, MotivoFim.CANCELADO) }
             }
-            needProcurar = true
+            if (atual != null) needProcurar = true
             link.connect(novas)
             refresh()
         }
-        publicar(p, atual)
+        // Passou da divisa (com folga): publica no quadrado novo e passa a só olhar do antigo.
+        if (bon && atual == null && casaAntes != null && casa != casaAntes) trocarCasa(casaAntes)
+        ajustarOpostas(if (bon) cellsInRadius(p.latitude, p.longitude, RAIO_BONECOS_KM) else emptySet())
+        if (atual != null) publicar(p, atual) else publicarBoneco(p)
+        if (bon) publicarLeitura(p)
     }
 
     /** `procurar` + posição quando necessário (conexão nova, raio novo); depois só a posição, no ritmo do throttle. */
@@ -290,6 +373,8 @@ class NearbyViewModel(
         val due = throttle.shouldSend(clock(), p.latitude, p.longitude, state.encontro != null)
         if (needProcurar) {
             needProcurar = false
+            // Visível: nos quadrados onde só olhava (o servidor recusa `procurar` de quem está invisível), liga antes.
+            if (bonecosAtivos()) for (c in cells) if (c in abertas && c !in visivelEnviadoEm) enviarVisivel(c, true)
             link.send(ClientMessage.Procurar(atual))
             enviarPosicao(p)
         } else if (due) {
@@ -380,15 +465,43 @@ class NearbyViewModel(
 
     /** Conexão de um quadrado (re)aberta: o servidor não lembra de quem caiu, então anuncia só nela. */
     private fun onOpened(cell: String) {
-        val atual = pref ?: return
         if (cell !in cells) return
+        abertas += cell
         // Quem propôs e vê o quadrado da proposta reabrir: a conexão antiga caiu e o servidor já cancelou.
-        if (souProponente && !usandoExtra && cell == encCell && state.encontro != null) {
+        if (pref != null && souProponente && !usandoExtra && cell == encCell && state.encontro != null) {
             encId?.let { encerrarLocal(it, MotivoFim.CANCELADO) }
             refresh()
         }
-        link.send(ClientMessage.Procurar(atual), cell)
-        lastPoint?.let { link.send(posicao(it), cell) }
+        prepararCelula(cell)
+    }
+
+    /**
+     * O que uma conexão do próprio tipo precisa ouvir ao abrir (o servidor não lembra de quem caiu): procurando rolê,
+     * `procurar` (com `visivel` antes, se visível); só boneco, `visivel:true` na casa e `visivel:false` (só olhar) nos
+     * outros quadrados. Depois, a última posição.
+     */
+    private fun prepararCelula(cell: String) {
+        if (cell !in cells) return
+        val atual = pref
+        val bon = bonecosAtivos()
+        if (atual != null) {
+            if (bon) enviarVisivel(cell, true)
+            link.send(ClientMessage.Procurar(atual), cell)
+        } else if (bon) {
+            enviarVisivel(cell, cell == casa && casaCheiaAte == 0L)
+        } else {
+            return
+        }
+        lastPoint?.let {
+            link.send(posicao(it), cell)
+            if (atual == null && cell == casa) pubUltimoMs = clock()
+        }
+    }
+
+    /** [visivelEnviadoEm] guarda os quadrados onde a pessoa está visível agora (e quando mandou), para não repetir. */
+    private fun enviarVisivel(cell: String, v: Boolean) {
+        link.send(ClientMessage.Visivel(v), cell)
+        if (v) visivelEnviadoEm[cell] = clock() else visivelEnviadoEm.remove(cell)
     }
 
     /** A conexão extra do encontro abriu (ou reabriu): entra nele. */
@@ -410,21 +523,33 @@ class NearbyViewModel(
     }
 
     private fun onEvent(e: NearbyEvent) {
-        val atual = pref ?: return
+        if (!coletando) return
+        val atual = pref
         val m = e.msg
-        // Conta suspensa por denúncias: vale a qualquer momento e desliga a busca.
+        // Conta suspensa por denúncias: vale a qualquer momento e desliga a busca e os bonecos.
         if (m is ServerMessage.Erro && m.codigo == "suspenso") {
-            parar(TEXTO_SUSPENSO)
+            bonecosSuspenso = true
+            if (atual != null) parar(TEXTO_SUSPENSO) else reconciliar()
+            return
+        }
+        if (e.oposto) {
+            onEventoOposto(e)
             return
         }
         if (e.celula !in cells && !e.extra) return
         when (m) {
             is ServerMessage.Vizinhos, is ServerMessage.Propostas -> {
                 if (e.extra || e.celula !in cells) return // a conexão extra do encontro não alimenta as listas
+                if (m is ServerMessage.Vizinhos) {
+                    listasProprias[e.celula] = m.lista
+                    atualizarBonecos()
+                }
+                if (atual == null) return
                 conectou = true
                 state = NearbyState.reduce(state, m, e.celula)
             }
             is ServerMessage.Encontro -> {
+                if (atual == null) return
                 val esperado = (propondo && encId == null && e.celula == encCell) || m.id == encId
                 if (!esperado) return
                 conectou = true
@@ -441,7 +566,7 @@ class NearbyViewModel(
                 if (primeiro) lastPoint?.let { if (throttle.shouldSend(clock(), it.latitude, it.longitude, true)) enviarPosicao(it) }
             }
             is ServerMessage.Fim -> {
-                if (m.id != encId) return // fim atrasado de um encontro que já acabou aqui
+                if (atual == null || m.id != encId) return // fim atrasado de um encontro que já acabou aqui
                 val extra = usandoExtra
                 guardarPessoasDoFim()
                 state = NearbyState.reduce(state, m, e.celula)
@@ -449,14 +574,7 @@ class NearbyViewModel(
                 setEnc(EncontroUiState.Encerrado(m.motivo))
                 if (extra) fecharConexaoExtra()
             }
-            is ServerMessage.Ok -> {
-                val p = pendente
-                if (p != null && p.ref == m.ref && mesmoCanal(e, p)) {
-                    concluir()
-                    if (p.ref == REF_DENUNCIA) _aviso.value = TEXTO_DENUNCIA_ENVIADA
-                    if (p.ref == REF_AMIGO) _amigosMarcados.value = _amigosMarcados.value + p.sessao
-                }
-            }
+            is ServerMessage.Ok -> aoOk(e, m)
             is ServerMessage.AmigoConfirmado -> aoAmigoConfirmado(m.uid, e)
             is ServerMessage.Erro -> {
                 val p = pendente
@@ -465,11 +583,15 @@ class NearbyViewModel(
                     refresh()
                     return
                 }
+                if (!e.extra && erroDosBonecos(e.celula, m)) {
+                    refresh()
+                    return
+                }
+                if (atual == null) return
                 if (!e.extra && e.celula in cells) conectou = true
                 if (m.codigo == "nao_procurando" && !e.extra && e.celula in cells) {
                     // Esta conexão não conhece a procura (quadrado novo, ou a mensagem saiu antes de abrir): refaz só nela.
-                    link.send(ClientMessage.Procurar(atual), e.celula)
-                    lastPoint?.let { link.send(posicao(it), e.celula) }
+                    prepararCelula(e.celula)
                 }
                 state = NearbyState.reduce(state, m, e.celula)
                 onErro(e, m)
@@ -664,8 +786,17 @@ class NearbyViewModel(
 
     // ---- bloquear e denunciar ----
 
-    /** Por onde a mensagem sai: a conexão extra do encontro ([extra]) ou a do quadrado [cell]. */
-    private data class Destino(val cell: String?, val extra: Boolean)
+    /** Por onde a mensagem sai: a conexão extra do encontro ([extra]), a do quadrado [cell] ou o leitor do tipo oposto ([oposto]). */
+    private data class Destino(val cell: String?, val extra: Boolean, val oposto: Boolean = false)
+
+    private fun aoOk(e: NearbyEvent, m: ServerMessage.Ok) {
+        val p = pendente
+        if (p != null && p.ref == m.ref && mesmoCanal(e, p)) {
+            concluir()
+            if (p.ref == REF_DENUNCIA) _aviso.value = TEXTO_DENUNCIA_ENVIADA
+            if (p.ref == REF_AMIGO) _amigosMarcados.value = _amigosMarcados.value + p.sessao
+        }
+    }
 
     private class Pendente(val msg: ClientMessage, val ref: String, val sessao: String, val destino: Destino, val tentou: Boolean)
 
@@ -708,7 +839,7 @@ class NearbyViewModel(
             }
             if (r == ConviteDeEncontro.FALHOU) return@launch
             convidados += uid // mesmo que a busca tenha desligado no meio: o convite já foi feito
-            if (pref == null) return@launch // a conexão já foi fechada: sem ack (o servidor reentrega e só o ack sai)
+            if (!coletando) return@launch // a conexão já foi fechada: sem ack (o servidor reentrega e só o ack sai)
             origens.forEach { enviarAck(uid, it) }
             when (r) {
                 ConviteDeEncontro.ENVIADO -> _aviso.value = TEXTO_CONVITE_ENVIADO
@@ -724,13 +855,14 @@ class NearbyViewModel(
     }
 
     private fun moderar(msg: ClientMessage, ref: String, sessao: String) {
-        if (pref == null || pendente != null) return
+        if (!coletando || pendente != null) return
         val destino = if (ref == REF_AMIGO) destinoDoEncontro(sessao) else destinoDe(sessao)
         if (destino == null) {
             _aviso.value = textoDaModeracao("inexistente", null, ref)
             return
         }
-        if (!destino.extra && destino.cell !in cells) {
+        val semConexao = if (destino.oposto) destino.cell !in cellsOpostas else !destino.extra && destino.cell !in cells
+        if (semConexao) {
             // Sem conexão com o quadrado: o pedido nem sairia; avisa já em vez de esperar o tempo limite.
             _aviso.value = textoDaModeracao("indisponivel", null, ref)
             return
@@ -739,6 +871,7 @@ class NearbyViewModel(
         if (ref == REF_BLOQUEIO) {
             bloqueadas += sessao
             atualizarAtivo()
+            atualizarBonecos()
             refresh()
         }
         val p = Pendente(msg, ref, sessao, destino, tentou = false)
@@ -755,6 +888,9 @@ class NearbyViewModel(
             return if (usandoExtra) Destino(null, true) else encCell?.let { Destino(it, false) }
         }
         state.celulaDoVizinho(sessao)?.let { return Destino(it, false) }
+        // Bonecos: o quadrado (o mais recente) do próprio tipo ou do leitor do tipo oposto onde a pessoa aparece.
+        listasProprias.entries.lastOrNull { (_, l) -> l.any { it.sessao == sessao } }?.let { return Destino(it.key, false) }
+        listasOpostas.entries.lastOrNull { (_, l) -> l.any { it.sessao == sessao } }?.let { return Destino(it.key, false, oposto = true) }
         if (sessao in _fimPessoas.value) return fimCell?.let { Destino(it, false) }
         return null
     }
@@ -773,11 +909,15 @@ class NearbyViewModel(
     }
 
     private fun enviar(p: Pendente) {
-        if (p.destino.extra) link.sendEncounter(p.msg) else link.send(p.msg, p.destino.cell)
+        when {
+            p.destino.extra -> link.sendEncounter(p.msg)
+            p.destino.oposto -> leitor?.send(p.msg, p.destino.cell)
+            else -> link.send(p.msg, p.destino.cell)
+        }
     }
 
     private fun mesmoCanal(e: NearbyEvent, p: Pendente): Boolean =
-        if (p.destino.extra) e.extra else !e.extra && e.celula == p.destino.cell
+        if (p.destino.extra) e.extra else !e.extra && e.oposto == p.destino.oposto && e.celula == p.destino.cell
 
     private fun armarTimeoutDaModeracao() {
         pendenteJob?.cancel()
@@ -828,7 +968,10 @@ class NearbyViewModel(
     }
 
     private fun desfazerOcultar(p: Pendente) {
-        if (p.ref == REF_BLOQUEIO && bloqueadas.remove(p.sessao)) atualizarAtivo()
+        if (p.ref == REF_BLOQUEIO && bloqueadas.remove(p.sessao)) {
+            atualizarAtivo()
+            atualizarBonecos()
+        }
     }
 
     private fun ServerMessage.Encontro.semBloqueadas() = copy(participantes = participantes.filter { it.sessao !in bloqueadas })
@@ -849,7 +992,7 @@ class NearbyViewModel(
     private fun zerarModeracao() {
         fecharExtraAoConcluir = false
         concluir()
-        bloqueadas.clear()
+        if (!bonecosAtivos()) bloqueadas.clear() // com os bonecos na tela, quem foi bloqueado continua escondido
         _amigosMarcados.value = emptySet()
         fimCell = null
         _fimPessoas.value = emptyList()
@@ -864,6 +1007,299 @@ class NearbyViewModel(
         }
     }
 
+    // ---- bonecos por perto ----
+
+    /** O mapa ficou à vista (ou há navegação) com o app na tela: a pessoa passa a aparecer, se aceitou e não está invisível. */
+    fun iniciarBonecos() {
+        naTela = true
+        bonecosSuspenso = false
+        reconciliar()
+    }
+
+    /** O mapa saiu da tela (outra aba, segundo plano, saiu da conta): para de publicar e de ler. A busca de rolê segue. */
+    fun pararBonecos() {
+        naTela = false
+        reconciliar()
+    }
+
+    /** A pessoa confirmou a explicação única; a partir daqui ela aparece (se não estiver invisível). */
+    fun aceitarVisibilidade() {
+        visibilidade.aceitar()
+        _aceitouExplicacao.value = true
+        reconciliar()
+    }
+
+    /**
+     * Liga ou desliga o "Invisível" (guardado no aparelho). Ao ficar invisível manda `visivel:false` (o servidor tira a
+     * pessoa e empurra a lista nova na hora), para a busca de rolê e fecha tudo; ao voltar, reconecta.
+     */
+    fun alternarInvisivel() {
+        val novo = !_invisivel.value
+        visibilidade.definirInvisivel(novo)
+        _invisivel.value = novo
+        if (novo) {
+            if (coletando) link.send(ClientMessage.Visivel(false))
+            if (pref != null) parar(null)
+        }
+        reconciliar()
+    }
+
+    private fun bonecosAtivos(): Boolean =
+        naTela && _aceitouExplicacao.value && !_invisivel.value && !bonecosSuspenso && clock() >= bonecosPausaAte && signedIn()
+
+    /**
+     * Acerta conexões e coletas com o que precisa estar ligado agora: o rolê ([pref]) e/ou os bonecos. Sem nenhum dos
+     * dois, fecha tudo (conexões, leitor, GPS) e esquece as listas. Com os dois desligados nada é publicado.
+     */
+    private fun reconciliar() {
+        val bon = bonecosAtivos()
+        if (pref == null && !bon) {
+            if (coletando) encerrarTudo()
+            _visivelAgora.value = false
+            return
+        }
+        iniciarColetas()
+        if (!bon) {
+            ajustarOpostas(emptySet())
+            casa = null
+            casaCheiaAte = 0L
+            _avisoBonecos.value = null
+        }
+        _visivelAgora.value = bon && lastPoint != null
+        lastPoint?.let(::onPoint)
+    }
+
+    private fun iniciarColetas() {
+        if (coletando) return
+        coletando = true
+        eventsJob = scope.launch { link.events.collect(::onEvent) }
+        openedJob = scope.launch { link.opened.collect(::onOpened) }
+        openedEncJob = scope.launch { link.openedEncounter.collect(::onOpenedEncounter) }
+        statusJob = scope.launch { link.status.collect(::onStatus) }
+        leitor?.let { l ->
+            leitorEventsJob = scope.launch { l.events.collect { onEvent(it.copy(oposto = true)) } }
+            leitorOpenedJob = scope.launch { l.opened.collect(::onOpenedOposto) }
+        }
+        locationJob = scope.launch {
+            try {
+                positions().collect(::onPoint)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SecurityException) {
+                naTela = false // sem permissão de localização os bonecos também não andam
+                if (pref != null) parar(NEARBY_AVISO_LOCALIZACAO) else reconciliar()
+            }
+        }
+    }
+
+    /** Fecha todas as conexões (também a do encontro e o leitor), para as coletas e esquece listas e posição. */
+    private fun encerrarTudo() {
+        link.disconnect() // fecha também a conexão extra do encontro: o servidor tira a pessoa dele
+        if (cellsOpostas.isNotEmpty() || abertasOpostas.isNotEmpty()) leitor?.disconnect()
+        listOf(locationJob, statusJob, eventsJob, openedJob, openedEncJob, debounceJob, leitorEventsJob, leitorOpenedJob)
+            .forEach { it?.cancel() }
+        locationJob = null
+        statusJob = null
+        eventsJob = null
+        openedJob = null
+        openedEncJob = null
+        debounceJob = null
+        leitorEventsJob = null
+        leitorOpenedJob = null
+        reprepararJobs.values.forEach { it.cancel() }
+        reprepararJobs.clear()
+        tentativasInvisivel.clear()
+        coletando = false
+        cells = emptySet()
+        abertas.clear()
+        cellsOpostas = emptySet()
+        abertasOpostas.clear()
+        listasProprias.clear()
+        listasOpostas.clear()
+        casa = null
+        casaCheiaAte = 0L
+        lastPoint = null
+        pubUltimoMs = null
+        leituraUltimoMs = null
+        visivelEnviadoEm.clear()
+        bloqueadas.clear()
+        _bonecos.value = emptyList()
+        _avisoBonecos.value = null
+        _visivelAgora.value = false
+    }
+
+    /** Troca de veículo: as conexões dos bonecos são de outro tipo agora; refaz tudo com a última posição. */
+    private fun reconectarBonecos() {
+        if (!coletando) return
+        link.disconnect()
+        leitor?.disconnect()
+        cells = emptySet()
+        abertas.clear()
+        cellsOpostas = emptySet()
+        abertasOpostas.clear()
+        listasProprias.clear()
+        listasOpostas.clear()
+        casa = null
+        atualizarBonecos()
+        reconciliar()
+    }
+
+    /** Liga o leitor do tipo oposto aos quadrados [novas] (vazio: fecha o leitor). */
+    private fun ajustarOpostas(novas: Set<String>) {
+        val l = leitor ?: return
+        if (novas == cellsOpostas) return
+        cellsOpostas = novas
+        abertasOpostas.retainAll(novas)
+        listasOpostas.keys.retainAll(novas)
+        if (novas.isEmpty()) l.disconnect() else l.connect(novas)
+        atualizarBonecos()
+    }
+
+    private fun onOpenedOposto(cell: String) {
+        if (cell !in cellsOpostas || !bonecosAtivos()) return
+        abertasOpostas += cell
+        // O leitor só manda a posição de quem olha (para o raio de 5 km); a partir daqui, no ritmo de leitura.
+        lastPoint?.let {
+            leitor?.send(posicao(it), cell)
+            marcarLeitura(it)
+        }
+    }
+
+    /** A casa mudou: no quadrado antigo passa a só olhar; no novo, aparece (id de sessão novo no servidor). */
+    private fun trocarCasa(antiga: String) {
+        val nova = casa ?: return
+        if (antiga in abertas) enviarVisivel(antiga, false)
+        if (nova in abertas) prepararCelula(nova)
+    }
+
+    /** Só boneco (sem rolê): a posição vai à casa a cada 15 s andando ou 30 s devagar. */
+    private fun publicarBoneco(p: TrackPoint) {
+        val c = casa ?: return
+        val agora = clock()
+        if (casaCheiaAte != 0L) {
+            if (agora < casaCheiaAte) return // cheio: só olha, pela posição de leitura
+            casaCheiaAte = 0L
+            _avisoBonecos.value = null
+            if (c in abertas) prepararCelula(c) // tenta aparecer de novo
+            return
+        }
+        if (c !in abertas) return // ainda abrindo: a posição vai junto com o `visivel`, ao abrir
+        val ultimo = pubUltimoMs
+        if (ultimo != null && agora - ultimo < intervaloDePosicaoMs(p.speedMps?.let { it * 3.6 })) return
+        pubUltimoMs = agora
+        link.send(posicao(p), c)
+    }
+
+    /** Posição de quem só olha (leitor do tipo oposto e quadrados do próprio tipo fora da casa): 60 s ou 300 m. */
+    private fun publicarLeitura(p: TrackPoint) {
+        val proprias = if (pref == null) abertas.filter { it != casa || casaCheiaAte != 0L } else emptyList()
+        if (abertasOpostas.isEmpty() && proprias.isEmpty()) return
+        if (!leituraDevida(leituraUltimoMs, leituraLat, leituraLon, clock(), p.latitude, p.longitude)) return
+        marcarLeitura(p)
+        val msg = posicao(p)
+        if (abertasOpostas.isNotEmpty()) leitor?.send(msg)
+        for (c in proprias) link.send(msg, c)
+    }
+
+    private fun marcarLeitura(p: TrackPoint) {
+        leituraUltimoMs = clock()
+        leituraLat = p.latitude
+        leituraLon = p.longitude
+    }
+
+    /** Junta as listas de todas as conexões (próprio tipo e tipo oposto), sem repetir sessão, sem bloqueados nem a própria. */
+    private fun atualizarBonecos() {
+        val eu = state.encontro?.eu
+        val porSessao = LinkedHashMap<String, Vizinho>()
+        for (lista in listasProprias.values + listasOpostas.values) for (v in lista) {
+            porSessao.remove(v.sessao)
+            porSessao[v.sessao] = v
+        }
+        _bonecos.value = porSessao.values.filter { it.sessao !in bloqueadas && it.sessao != eu }
+    }
+
+    /** Eventos do leitor do tipo oposto: só listas, respostas de bloquear/denunciar e o botão de emergência. */
+    private fun onEventoOposto(e: NearbyEvent) {
+        if (e.celula !in cellsOpostas) return
+        when (val m = e.msg) {
+            is ServerMessage.Vizinhos -> {
+                listasOpostas[e.celula] = m.lista
+                atualizarBonecos()
+            }
+            is ServerMessage.Ok -> aoOk(e, m)
+            is ServerMessage.Erro -> {
+                val p = pendente
+                if (p != null && m.codigo in ERROS_DE_MODERACAO && mesmoCanal(e, p)) {
+                    erroDeModeracao(p, m)
+                } else if (m.codigo == "indisponivel") {
+                    pausarBonecos()
+                }
+                // somente_leitura, posicao_implausivel: nada a fazer (não há o que mostrar).
+            }
+            else -> Unit
+        }
+        refresh()
+    }
+
+    /**
+     * Erros de uma conexão do próprio tipo que são dos bonecos; devolve true se tratou. `indisponivel` (bonecos
+     * desligados no servidor) pausa sem travar; `cheio` passa a só olhar e tenta de novo; `espera` e `invisivel`
+     * (resposta a um `visivel`/`procurar` cedo demais) refazem o quadrado depois; `nao_procurando` refaz na hora.
+     */
+    private fun erroDosBonecos(cell: String, m: ServerMessage.Erro): Boolean {
+        if (!bonecosAtivos()) return false
+        val agora = clock()
+        when (m.codigo) {
+            "espera" -> {
+                val em = visivelEnviadoEm[cell] ?: return false
+                if (agora - em > ESPERA_VISIVEL_JANELA_MS) return false
+                reagendar(cell, (m.restanteMs ?: VISIVEL_INTERVALO_MS) + 100)
+            }
+            "invisivel" -> {
+                val n = (tentativasInvisivel[cell] ?: 0) + 1
+                tentativasInvisivel[cell] = n
+                if (n <= MAX_TENTATIVAS_INVISIVEL) reagendar(cell, VISIVEL_INTERVALO_MS + 100)
+            }
+            "cheio" -> {
+                _avisoBonecos.value = NEARBY_AVISO_CHEIO
+                if (pref == null && cell == casa) {
+                    casaCheiaAte = agora + CHEIO_ESPERA_MS
+                    enviarVisivel(cell, false) // continua vendo os outros
+                }
+            }
+            "indisponivel" -> {
+                if (propondo && cell == encCell) return false
+                pausarBonecos()
+            }
+            "nao_procurando" -> {
+                if (pref != null) return false
+                prepararCelula(cell)
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    private fun reagendar(cell: String, ms: Long) {
+        reprepararJobs.remove(cell)?.cancel()
+        reprepararJobs[cell] = scope.launch {
+            delay(ms)
+            reprepararJobs.remove(cell)
+            if (cell in abertas) prepararCelula(cell)
+        }
+    }
+
+    /** Bonecos desligados no servidor: para de publicar e de ler por um tempo, sem aviso (a busca de rolê segue). */
+    private fun pausarBonecos() {
+        bonecosPausaAte = clock() + PAUSA_INDISPONIVEL_MS
+        pausaJob?.cancel()
+        pausaJob = scope.launch {
+            delay(PAUSA_INDISPONIVEL_MS)
+            reconciliar()
+        }
+        reconciliar()
+    }
+
     private companion object {
         const val PISO_ENVIO_MS = 11_000L // o servidor descarta posição antes de 10 s: 1 s de folga
         const val ROTA_VALIDA_MS = 120_000L
@@ -876,10 +1312,19 @@ class NearbyViewModel(
         val ERROS_DE_MODERACAO = setOf("inexistente", "indisponivel", "limite", "espera", "sessao_propria", "mensagem_invalida")
         const val REPETIR_MODERACAO_MS = 2_500L
         val ERROS_DE_ENTRADA = setOf("cheio", "inexistente", "ja_em_encontro", "espera", "mensagem_invalida")
+
+        // Bonecos por perto.
+        const val VISIVEL_INTERVALO_MS = 2_000L // o servidor aceita 1 `visivel` a cada 2 s por conexão
+        const val ESPERA_VISIVEL_JANELA_MS = 3_000L // `espera` logo depois de um `visivel:true` é dele
+        const val MAX_TENTATIVAS_INVISIVEL = 3
+        const val CHEIO_ESPERA_MS = 60_000L
+        const val PAUSA_INDISPONIVEL_MS = 10 * 60_000L
     }
 
     override fun onCleared() {
+        naTela = false
         parar(null)
+        reconciliar()
         scope.cancel()
         onDispose()
     }

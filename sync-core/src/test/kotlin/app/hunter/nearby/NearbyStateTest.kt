@@ -50,7 +50,7 @@ class NearbyStateTest {
         assertEquals(PreferenciaVista(Ritmo.ANIMADO, Distancia.ATE50, Parada.CAFE), msg.lista[0].preferencia)
         assertTrue(msg.lista[0].combina)
         assertNull(msg.lista[1].rumo)
-        assertEquals(Parada.SEM_PARADA, msg.lista[1].preferencia.parada)
+        assertEquals(Parada.SEM_PARADA, msg.lista[1].preferencia?.parada)
     }
 
     @Test

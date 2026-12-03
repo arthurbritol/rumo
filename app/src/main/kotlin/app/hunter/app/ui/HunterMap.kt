@@ -756,12 +756,13 @@ private fun lugarIconSize(selecionadoId: String?): Expression =
 /** Motos anônimas: só `id` (sessão aleatória), `rumo`, `destaque` e a imagem; nada que identifique a pessoa. */
 private fun nearbyFeatures(riders: List<Vizinho>, encounter: List<Participante>, carro: Boolean): FeatureCollection =
     FeatureCollection.fromFeatures(
-        (riders.map { it.toRiderFeature() } + encounter.mapNotNull { it.toRiderFeatureOrNull() }).map { r ->
+        // Bonecos já trazem o próprio veículo; os do encontro são do mesmo tipo de quem olha.
+        (riders.map { it.toRiderFeature() } + encounter.mapNotNull { it.toRiderFeatureOrNull() }.map { it.copy(icon = app.hunter.app.nearby.iconeDoVeiculo(it.icon, carro)) }).map { r ->
             Feature.fromGeometry(Point.fromLngLat(r.lon, r.lat)).also { f ->
                 f.addStringProperty("id", r.id)
                 f.addNumberProperty("rumo", r.rumo)
                 f.addBooleanProperty("destaque", r.destaque)
-                f.addStringProperty("icon", app.hunter.app.nearby.iconeDoVeiculo(r.icon, carro))
+                f.addStringProperty("icon", r.icon)
             }
         },
     )

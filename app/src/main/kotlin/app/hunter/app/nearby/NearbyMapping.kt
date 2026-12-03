@@ -8,6 +8,7 @@ import app.hunter.nearby.Parada
 import app.hunter.nearby.Participante
 import app.hunter.nearby.Proposta
 import app.hunter.nearby.Ritmo
+import app.hunter.nearby.Veiculo
 import app.hunter.nearby.Vizinho
 import java.util.Locale
 
@@ -27,13 +28,18 @@ data class RiderFeature(
     val icon: String,
 )
 
+/** A imagem segue o veículo de cada boneco (moto e carro aparecem juntos); o anel só para quem combina. */
 fun Vizinho.toRiderFeature(): RiderFeature = RiderFeature(
     id = sessao,
     lat = lat,
     lon = lon,
     rumo = rumo ?: 0.0,
     destaque = combina,
-    icon = if (combina) RIDER_ICON_COMBINA else RIDER_ICON,
+    icon = when {
+        veiculo == Veiculo.CARRO -> if (combina) CAR_ICON_COMBINA else CAR_ICON
+        combina -> RIDER_ICON_COMBINA
+        else -> RIDER_ICON
+    },
 )
 
 /** Imagem do marcador do próprio usuário: a moto laranja enquanto procura rolê, o marcador de sempre fora disso. */

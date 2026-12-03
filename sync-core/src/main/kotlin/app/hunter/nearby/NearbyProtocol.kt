@@ -44,13 +44,29 @@ data class Preferencia(val ritmo: Ritmo, val distancia: Distancia, val parada: P
 /** O que os outros veem de uma pessoa (sem o raio, que é só de quem procura). */
 data class PreferenciaVista(val ritmo: Ritmo, val distancia: Distancia, val parada: Parada)
 
+/** Tipo de veículo de um boneco (`veiculo` na rede: "moto" ou "carro"). */
+enum class Veiculo(val wire: String) {
+    MOTO("moto"), CARRO("carro");
+
+    companion object {
+        /** Desconhecido ou ausente (servidor antigo, que só tinha a Celula de moto) vira moto. */
+        fun fromWire(s: String?): Veiculo = entries.firstOrNull { it.wire == s } ?: MOTO
+    }
+}
+
+/**
+ * Uma pessoa por perto (um boneco): só a sessão opaca, a posição aproximada, o rumo e o tipo de veículo.
+ * [preferencia] só existe para quem procura rolê ([procurando]); quem está só visível vem sem ela.
+ */
 data class Vizinho(
     val sessao: String,
     val lat: Double,
     val lon: Double,
     val rumo: Double?,
-    val preferencia: PreferenciaVista,
+    val preferencia: PreferenciaVista?,
     val combina: Boolean,
+    val veiculo: Veiculo = Veiculo.MOTO,
+    val procurando: Boolean = true,
 )
 
 /** Ponto no mapa (o do encontro). */
@@ -102,6 +118,9 @@ enum class MotivoDenuncia(val wire: String) {
 sealed interface ClientMessage {
     data class Procurar(val preferencia: Preferencia) : ClientMessage
     data object Parar : ClientMessage
+
+    /** Bonecos por perto: liga (`true`) ou desliga (`false`, "invisível") a publicação da posição. */
+    data class Visivel(val v: Boolean) : ClientMessage
     data class Posicao(
         val lat: Double,
         val lon: Double,
@@ -166,6 +185,10 @@ fun ClientMessage.toJson(): String = buildJsonObject {
             put("raioKm", m.preferencia.raioKm)
         }
         ClientMessage.Parar -> put("t", "parar")
+        is ClientMessage.Visivel -> {
+            put("t", "visivel")
+            put("v", m.v)
+        }
         is ClientMessage.Posicao -> {
             put("t", "posicao")
             put("lat", m.lat)
@@ -213,10 +236,14 @@ private data class VizinhoWire(
     val lat: Double,
     val lon: Double,
     val rumo: Double? = null,
-    val ritmo: String,
-    val distancia: String,
-    val parada: String,
-    val combina: Boolean,
+    // Só de quem procura rolê; quem está só visível (boneco) vem sem.
+    val ritmo: String? = null,
+    val distancia: String? = null,
+    val parada: String? = null,
+    val combina: Boolean = false,
+    // Bonecos por perto; ausentes no servidor antigo (que só listava quem procura, na Celula de moto).
+    val veiculo: String? = null,
+    val procurando: Boolean = true,
 )
 
 @Serializable
@@ -270,11 +297,17 @@ private fun PropostaWire.toProposta(): Proposta? {
     return Proposta(id, lat, lon, vagasLivres, vagasTotal, r, d, p, combina)
 }
 
+/** Preferência ausente (boneco só visível) vale; presente mas fora do protocolo recusa a lista inteira, como antes. */
 private fun VizinhoWire.toVizinho(): Vizinho? {
-    val r = Ritmo.fromWire(ritmo) ?: return null
-    val d = Distancia.fromWire(distancia) ?: return null
-    val p = Parada.fromWire(parada) ?: return null
-    return Vizinho(sessao, lat, lon, rumo, PreferenciaVista(r, d, p), combina)
+    val pref = if (ritmo == null && distancia == null && parada == null) {
+        null
+    } else {
+        val r = ritmo?.let(Ritmo::fromWire) ?: return null
+        val d = distancia?.let(Distancia::fromWire) ?: return null
+        val p = parada?.let(Parada::fromWire) ?: return null
+        PreferenciaVista(r, d, p)
+    }
+    return Vizinho(sessao, lat, lon, rumo, pref, combina, Veiculo.fromWire(veiculo), procurando)
 }
 
 /** `null` para JSON inválido, tipo desconhecido ou conteúdo fora do protocolo. */

@@ -36,7 +36,8 @@ const val NEARBY_INDISPONIVEL_TEXTO = "Rolê por perto indisponível agora"
 
 /** Mensagem do servidor junto com o id do quadrado de onde chegou (a conexão de encontro usa o quadrado dado a ela). */
 /** [extra]: veio da conexão extra do encontro (que não procura: não traz vizinhos nem propostas). */
-data class NearbyEvent(val celula: String, val msg: ServerMessage, val extra: Boolean = false)
+/** [oposto]: veio do leitor do tipo oposto de veículo (bonecos por perto); o [NearbyViewModel] marca ao receber. */
+data class NearbyEvent(val celula: String, val msg: ServerMessage, val extra: Boolean = false, val oposto: Boolean = false)
 
 /**
  * Cliente WebSocket do Rolê por perto: uma conexão por quadrado, mais (opcionalmente) uma de encontro.
@@ -57,6 +58,8 @@ class NearbyClient(
     private val holdPollMs: Long = 5_000L,
     /** Tipo de veículo do rolê, lido a cada conexão: "m" (moto) ou "c" (carro). Cada tipo tem a sua Celula no servidor. */
     private val veiculo: () -> String = { VEICULO_MOTO },
+    /** Leitor do tipo oposto dos bonecos por perto (`ro=1`, com `v` explícito): só olha, não publica. */
+    private val somenteLeitura: Boolean = false,
 ) : NearbyLink {
     @Volatile private var encounterActive = false
 
@@ -252,7 +255,7 @@ class NearbyClient(
                     }
                 }
                 val socket = try {
-                    http.newWebSocket(Request.Builder().url(wsUrl(baseUrl, cell, encId, token, veiculo())).build(), listener)
+                    http.newWebSocket(Request.Builder().url(wsUrl(baseUrl, cell, encId, token, veiculo(), somenteLeitura)).build(), listener)
                 } catch (e: IllegalArgumentException) {
                     mudar(NearbyStatus.INDISPONIVEL)
                     delay(backoff.nextDelayMs(attempt++))
@@ -307,7 +310,14 @@ class NearbyClient(
             .build()
 
         /** Endereço do WebSocket: `https` vira `wss`, `http` vira `ws`; `ws`/`wss` ficam como estão. */
-        fun wsUrl(base: String, cell: String, encId: String?, token: String, veiculo: String = VEICULO_MOTO): String {
+        fun wsUrl(
+            base: String,
+            cell: String,
+            encId: String?,
+            token: String,
+            veiculo: String = VEICULO_MOTO,
+            somenteLeitura: Boolean = false,
+        ): String {
             val trimmed = base.trim().trimEnd('/')
             val (scheme, rest) = when {
                 trimmed.startsWith("https://") -> "wss" to trimmed.removePrefix("https://")
@@ -320,7 +330,13 @@ class NearbyClient(
             val b = http.newBuilder().addPathSegment("ws").addQueryParameter("cell", cell)
             if (encId != null) b.addQueryParameter("enc", encId)
             // Moto não manda `v` (igual ao app antigo; o servidor assume moto); só o carro pede a Celula própria.
-            if (veiculo == VEICULO_CARRO) b.addQueryParameter("v", VEICULO_CARRO)
+            // O leitor (`ro=1`) exige `v` explícito, inclusive para moto.
+            if (somenteLeitura) {
+                b.addQueryParameter("v", if (veiculo == VEICULO_CARRO) VEICULO_CARRO else VEICULO_MOTO)
+                b.addQueryParameter("ro", "1")
+            } else if (veiculo == VEICULO_CARRO) {
+                b.addQueryParameter("v", VEICULO_CARRO)
+            }
             b.addQueryParameter("t", token)
             return scheme + "://" + b.build().toString().substringAfter("://")
         }

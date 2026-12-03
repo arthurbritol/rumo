@@ -390,4 +390,16 @@ class NearbyClientTest {
         assertTrue(!NearbyClient.wsUrl("https://x.dev", "1:2", null, "k").contains("v="))
         assertTrue(NearbyClient.wsUrl("https://x.dev", "1:2", "e", "k", VEICULO_CARRO).contains("&v=c&"))
     }
+
+    @Test
+    fun `wsUrl do leitor manda v explicito e ro`() {
+        assertEquals(
+            "wss://x.dev/ws?cell=1:2&v=m&ro=1&t=k",
+            NearbyClient.wsUrl("https://x.dev", "1:2", null, "k", VEICULO_MOTO, somenteLeitura = true).replace("%3A", ":"),
+        )
+        assertEquals(
+            "wss://x.dev/ws?cell=1:2&v=c&ro=1&t=k",
+            NearbyClient.wsUrl("https://x.dev", "1:2", null, "k", VEICULO_CARRO, somenteLeitura = true).replace("%3A", ":"),
+        )
+    }
 }
