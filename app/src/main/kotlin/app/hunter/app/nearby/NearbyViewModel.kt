@@ -1064,6 +1064,16 @@ class NearbyViewModel(
     }
 
     /**
+     * "Agora não" na explicação única: a pessoa fica invisível (vê os outros, não aparece) e a explicação não volta.
+     * O invisível vem antes do aceite, para nunca sair um `visivel:true` no meio.
+     */
+    fun recusarVisibilidade() {
+        if (!_invisivel.value) alternarInvisivel()
+        aceitarVisibilidade()
+        atualizarVisivelAgora()
+    }
+
+    /**
      * Liga ou desliga o "Invisível" (guardado no aparelho). Ao ficar invisível manda `visivel:false` (o servidor tira a
      * pessoa e empurra a lista nova na hora), para a busca de rolê e fecha tudo; ao voltar, reconecta.
      */

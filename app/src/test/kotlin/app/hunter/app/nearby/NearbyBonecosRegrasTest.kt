@@ -67,16 +67,6 @@ class NearbyBonecosRegrasTest {
     }
 
     @Test
-    fun `imagem do boneco segue o veiculo de cada um`() {
-        fun v(veiculo: Veiculo, combina: Boolean) =
-            app.hunter.nearby.Vizinho("s", -20.5, -40.5, null, null, combina, veiculo, procurando = combina)
-        assertEquals(RIDER_ICON, v(Veiculo.MOTO, false).toRiderFeature().icon)
-        assertEquals(RIDER_ICON_COMBINA, v(Veiculo.MOTO, true).toRiderFeature().icon)
-        assertEquals(CAR_ICON, v(Veiculo.CARRO, false).toRiderFeature().icon)
-        assertEquals(CAR_ICON_COMBINA, v(Veiculo.CARRO, true).toRiderFeature().icon)
-    }
-
-    @Test
     fun `casa so muda depois de 300 m dentro do quadrado novo`() {
         assertEquals("-21:-41", escolherCasa(null, -20.5, -40.5))
         // Acabou de passar a divisa (lon -41) para oeste: continua publicando no quadrado anterior.

@@ -530,4 +530,34 @@ class NearbyBonecosViewModelTest {
         r.leitor.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Ok("bloqueio")))
         assertFalse(r.vm.enviando.value)
     }
+
+    @Test
+    fun `agora nao na explicacao deixa invisivel sem nunca aparecer e nao pergunta de novo`() = runTest {
+        val r = rig(aceitou = false)
+        r.vm.iniciarBonecos()
+        r.vm.recusarVisibilidade()
+        r.positions.tryEmit(centro) // o GPS só começa a ser lido depois da escolha
+        r.link.openedFlow.tryEmit("-21:-41")
+        assertTrue(r.vm.invisivel.value)
+        assertTrue(r.vm.aceitouExplicacao.value)
+        assertTrue(r.prefs.invisivel)
+        assertTrue(r.prefs.aceitouExplicacao)
+        assertFalse(r.vm.visivelAgora.value)
+        assertTrue(r.link.sent.none { it.first == ClientMessage.Visivel(true) })
+        // Invisível continua vendo os outros (como a chave do mapa).
+        assertEquals(1, r.link.connects.size)
+    }
+
+    @Test
+    fun `entendi na explicacao comeca a aparecer`() = runTest {
+        val r = rig(aceitou = false)
+        r.vm.iniciarBonecos()
+        r.positions.tryEmit(centro)
+        assertTrue(r.link.connects.isEmpty())
+        r.vm.aceitarVisibilidade()
+        r.positions.tryEmit(centro)
+        r.link.openedFlow.tryEmit("-21:-41")
+        assertTrue(r.vm.visivelAgora.value)
+        assertEquals(ClientMessage.Visivel(true) to "-21:-41", r.link.sent.first())
+    }
 }

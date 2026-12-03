@@ -14,33 +14,95 @@ import java.util.Locale
 
 // Funções puras (sem Android) do Rolê por perto: propriedades do mapa e textos em pt-BR.
 
-/** Nomes das imagens de moto no estilo do mapa: uma por variante, não por pessoa. */
-const val RIDER_ICON = "rider"
-const val RIDER_ICON_COMBINA = "rider-combina"
+/**
+ * Propriedades de um boneco no mapa: só a sessão aleatória (`id`), a posição aproximada, o rumo (nulo: sem seta) e a
+ * imagem. Nada de nome, uid, velocidade ou preferência.
+ */
+data class BonecoFeature(val id: String, val lat: Double, val lon: Double, val rumo: Double?, val icone: String)
 
-/** Propriedades de uma moto anônima no mapa. `id` é a sessão aleatória; `rumo` nulo vira 0 (aponta para o norte). */
-data class RiderFeature(
-    val id: String,
-    val lat: Double,
-    val lon: Double,
-    val rumo: Double,
-    val destaque: Boolean,
-    val icon: String,
-)
+/** Nome da imagem do boneco no estilo do mapa: uma por (veículo, anel de combina, tema), não por pessoa. */
+fun chaveDoIcone(veiculo: Veiculo, anel: Boolean, escuro: Boolean): String =
+    "boneco-" + (if (veiculo == Veiculo.CARRO) "carro" else "moto") + (if (anel) "-anel" else "") + (if (escuro) "-escuro" else "-claro")
 
-/** A imagem segue o veículo de cada boneco (moto e carro aparecem juntos); o anel só para quem combina. */
-fun Vizinho.toRiderFeature(): RiderFeature = RiderFeature(
-    id = sessao,
-    lat = lat,
-    lon = lon,
-    rumo = rumo ?: 0.0,
-    destaque = combina,
-    icon = when {
-        veiculo == Veiculo.CARRO -> if (combina) CAR_ICON_COMBINA else CAR_ICON
-        combina -> RIDER_ICON_COMBINA
-        else -> RIDER_ICON
-    },
-)
+/** Nome da imagem da seta da base (gira com o rumo numa camada própria; o boneco nunca gira). */
+fun chaveDaSeta(escuro: Boolean): String = if (escuro) "seta-boneco-escuro" else "seta-boneco-claro"
+
+/**
+ * Bonecos do mapa: quem está por perto ([bonecos], já sem bloqueados) e quem está no encontro ([participantes], do
+ * mesmo tipo de quem olha, sem anel e sem seta). A própria sessão ([minhaSessao]) nunca vira boneco, e quem já está na
+ * lista de bonecos não é repetido pelo encontro. O anel é só de quem procura rolê e combina.
+ */
+fun bonecoFeatures(
+    bonecos: List<Vizinho>,
+    participantes: List<Participante>,
+    minhaSessao: String?,
+    meuVeiculo: Veiculo,
+    escuro: Boolean,
+): List<BonecoFeature> {
+    val vistos = HashSet<String>()
+    val out = ArrayList<BonecoFeature>()
+    for (v in bonecos) {
+        if (v.sessao == minhaSessao || !vistos.add(v.sessao)) continue
+        out += BonecoFeature(v.sessao, v.lat, v.lon, v.rumo, chaveDoIcone(v.veiculo, v.procurando && v.combina, escuro))
+    }
+    for (p in participantes) {
+        val la = p.lat ?: continue
+        val lo = p.lon ?: continue
+        if (p.sessao == minhaSessao || !vistos.add(p.sessao)) continue
+        out += BonecoFeature(p.sessao, la, lo, null, chaveDoIcone(meuVeiculo, false, escuro))
+    }
+    return out
+}
+
+/** Duração da animação do boneco até a posição nova (sem extrapolar: depois fica parado até a próxima lista). */
+const val DURACAO_BONECO_MS = 2_000L
+
+/** Posição linear entre [de] e [para] no instante [tMs] de [duracaoMs]; antes do início fica em [de], depois em [para]. */
+fun posicaoInterpolada(
+    de: Pair<Double, Double>,
+    para: Pair<Double, Double>,
+    tMs: Long,
+    duracaoMs: Long = DURACAO_BONECO_MS,
+): Pair<Double, Double> {
+    if (duracaoMs <= 0 || tMs >= duracaoMs) return para
+    if (tMs <= 0) return de
+    val f = tMs.toDouble() / duracaoMs
+    return (de.first + (para.first - de.first) * f) to (de.second + (para.second - de.second) * f)
+}
+
+/**
+ * Um quadro da animação: cada boneco de [alvos] sai da posição desenhada antes ([partida], por id) e chega na nova em
+ * [duracaoMs]. Quem chegou agora aparece já no lugar; quem saiu da lista some na hora.
+ */
+fun quadroDosBonecos(
+    partida: Map<String, Pair<Double, Double>>,
+    alvos: List<BonecoFeature>,
+    tMs: Long,
+    duracaoMs: Long = DURACAO_BONECO_MS,
+): List<BonecoFeature> = alvos.map { a ->
+    val de = partida[a.id] ?: return@map a
+    val (la, lo) = posicaoInterpolada(de, a.lat to a.lon, tMs, duracaoMs)
+    if (la == a.lat && lo == a.lon) a else a.copy(lat = la, lon = lo)
+}
+
+/** Algum boneco que já estava desenhado mudou de lugar (senão basta um quadro só). */
+fun precisaAnimar(partida: Map<String, Pair<Double, Double>>, alvos: List<BonecoFeature>): Boolean =
+    alvos.any { a -> partida[a.id]?.let { it != (a.lat to a.lon) } ?: false }
+
+/**
+ * Qual cartão o toque no boneco abre: o do rolê (quem procura, do mesmo tipo de veículo, com preferência) ou o mínimo
+ * (só Bloquear e Denunciar). Quem procura rolê do outro tipo não pode entrar no mesmo rolê: cartão mínimo.
+ */
+enum class CartaoDoBoneco { ROLE, MINIMO }
+
+fun cartaoDoBoneco(v: Vizinho, meuVeiculo: Veiculo): CartaoDoBoneco =
+    if (v.procurando && v.preferencia != null && v.veiculo == meuVeiculo) CartaoDoBoneco.ROLE else CartaoDoBoneco.MINIMO
+
+/** Título do cartão mínimo: só o tipo de veículo, nada que identifique a pessoa. */
+fun tituloDoBoneco(veiculo: Veiculo): String = if (veiculo == Veiculo.CARRO) "Carro por perto" else "Moto por perto"
+
+/** Texto do botão "Invisível" (e do leitor de tela): o que o toque faz. */
+fun rotuloInvisivel(invisivel: Boolean): String = if (invisivel) "Voltar a aparecer" else "Ficar invisível"
 
 /** Imagem do marcador do próprio usuário: a moto laranja enquanto procura rolê, o marcador de sempre fora disso. */
 const val OWN_ICON_SEARCHING = "rider-self"
@@ -49,17 +111,8 @@ const val OWN_ICON_DEFAULT = "me"
 fun ownMarkerIcon(procurando: Boolean, carro: Boolean = false): String =
     if (!procurando) OWN_ICON_DEFAULT else if (carro) OWN_ICON_SEARCHING_CARRO else OWN_ICON_SEARCHING
 
-/** Carros do rolê de carro: mesma lógica das motos, imagem própria. */
-const val CAR_ICON = "car"
-const val CAR_ICON_COMBINA = "car-combina"
+/** Marcador próprio procurando rolê de carro. */
 const val OWN_ICON_SEARCHING_CARRO = "car-self"
-
-/** Troca a imagem de moto pela de carro quando o rolê é de carro (todos no rolê são do mesmo tipo). */
-fun iconeDoVeiculo(icon: String, carro: Boolean): String = if (!carro) icon else when (icon) {
-    RIDER_ICON -> CAR_ICON
-    RIDER_ICON_COMBINA -> CAR_ICON_COMBINA
-    else -> icon
-}
 
 private val PT_BR = Locale.forLanguageTag("pt-BR")
 
@@ -181,12 +234,6 @@ fun textoDoFim(motivo: MotivoFim): String = when (motivo) {
     MotivoFim.OUTRO -> "O encontro terminou"
 }
 
-/** Moto de quem está no encontro (só com posição); sem rumo, aponta para o norte. A própria pessoa é filtrada antes. */
-fun Participante.toRiderFeatureOrNull(): RiderFeature? {
-    val la = lat ?: return null
-    val lo = lon ?: return null
-    return RiderFeature(id = sessao, lat = la, lon = lo, rumo = 0.0, destaque = false, icon = RIDER_ICON)
-}
 const val TEXTO_ESPERA_ENTRAR = "Aguarde um instante e tente de novo"
 
 // ---- Bloquear e denunciar ----

@@ -164,7 +164,7 @@ class LayoutDoMapaTest {
 
     @Test
     fun `ate quatro botoes ficam todos visiveis`() {
-        val todos = BotaoDoMapa.entries
+        val todos = listOf(BotaoDoMapa.Postos, BotaoDoMapa.Transito, BotaoDoMapa.Role, BotaoDoMapa.Centralizar)
         val d = distribuirBotoes(todos)
         assertEquals(todos, d.visiveis)
         assertFalse(d.temMais)
@@ -174,7 +174,8 @@ class LayoutDoMapaTest {
 
     @Test
     fun `passando de quatro o quarto vira mais e o resto vai para o menu`() {
-        val cinco = BotaoDoMapa.entries + BotaoDoMapa.Postos
+        val cinco = BotaoDoMapa.entries
+        assertEquals(5, cinco.size)
         val d = distribuirBotoes(cinco)
         assertEquals(3, d.visiveis.size)
         assertEquals(2, d.noMenuMais.size)
@@ -236,5 +237,26 @@ class LayoutDoMapaTest {
         val corpo = fonte.substringAfter("fun FloatingCard(").substringBefore("\n@Composable")
         assertTrue(corpo.contains("rolagemPropria(scrollable, constraints.hasBoundedHeight)"))
         assertFalse(corpo.contains("if (scrollable) Modifier.verticalScroll"))
+    }
+
+    @Test
+    fun `botao invisivel fica entre o role e o centralizar`() {
+        assertEquals(
+            listOf(BotaoDoMapa.Postos, BotaoDoMapa.Transito, BotaoDoMapa.Role, BotaoDoMapa.Invisivel, BotaoDoMapa.Centralizar),
+            BotaoDoMapa.entries,
+        )
+    }
+
+    @Test
+    fun `invisivel na navegacao so quando cabe acima de avisar e centralizar`() {
+        // Retrato: sempre cabe (a coluna sobe de baixo e o topo tem o banner).
+        assertTrue(cabeInvisivelNaNavegacao(alturaDoMapaDp = 640, insetTopoDp = 24, paisagem = false, pilulaEncontro = true, botoesAbaixo = 2))
+        // Paisagem de celular (360 dp): Invisível + Avisar + Centralizar = 72 + 176 = 248; sem pílula cabe.
+        assertTrue(cabeInvisivelNaNavegacao(360, 24, paisagem = true, pilulaEncontro = false, botoesAbaixo = 2))
+        // Com a pílula do encontro no canto de cima (até 72 + 48 dp), não cabe com 2 botões embaixo, cabe com 1.
+        assertFalse(cabeInvisivelNaNavegacao(360, 24, paisagem = true, pilulaEncontro = true, botoesAbaixo = 2))
+        assertTrue(cabeInvisivelNaNavegacao(360, 24, paisagem = true, pilulaEncontro = true, botoesAbaixo = 1))
+        // Mapa ainda não medido (0): mostra.
+        assertTrue(cabeInvisivelNaNavegacao(0, 0, paisagem = true, pilulaEncontro = true, botoesAbaixo = 2))
     }
 }

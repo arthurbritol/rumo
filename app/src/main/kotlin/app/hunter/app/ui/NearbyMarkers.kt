@@ -26,32 +26,19 @@ private val ORANGE = RiderPalette(
     shoulders = 0xFFB44F08.toInt(), helmetFrom = 0xFFFFF2E6.toInt(), helmetTo = 0xFFFF9A45.toInt(),
 )
 private const val WHEEL = 0xFF1B232F.toInt()
-private const val RING_STROKE = 0xFFFFC58F.toInt()
-private const val RING_FILL = 0x33FFA14D
 
 /**
- * Moto vista de cima, apontando para o norte (o mapa a gira com o rumo): duas rodas estreitas, tanque oval com
- * gradiente da esquerda para a direita, guidão, ombros e capacete. Cinza para os outros, laranja para a própria
- * moto; com [destaque] (combina com você) ganha um anel laranja claro. Anônima: nada de nome ou foto.
+ * A própria moto enquanto procura rolê, vista de cima e apontando para o norte (o mapa a gira com o rumo): duas rodas
+ * estreitas, tanque oval laranja com gradiente, guidão, ombros e capacete. Os outros aparecem como bonecos (BonecoIcons.kt).
  */
-fun riderBitmap(density: Float, destaque: Boolean, proprio: Boolean): Bitmap {
+fun riderBitmap(density: Float): Bitmap {
     val size = (56 * density).toInt().coerceAtLeast(2)
     val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val c = Canvas(bmp)
     val s = size.toFloat()
     val cx = s / 2f
-    val pal = if (proprio) ORANGE else GRAY
+    val pal = ORANGE
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    if (destaque) {
-        paint.style = Paint.Style.FILL
-        paint.color = RING_FILL
-        c.drawCircle(cx, cx, s * 0.47f, paint)
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 2.5f * density
-        paint.color = RING_STROKE
-        c.drawCircle(cx, cx, s * 0.45f, paint)
-    }
 
     // Rodas: duas barras estreitas, uma na frente e uma atrás.
     paint.style = Paint.Style.FILL
@@ -85,8 +72,11 @@ fun riderBitmap(density: Float, destaque: Boolean, proprio: Boolean): Bitmap {
     return bmp
 }
 
-/** Carro visto de cima, apontando para o norte: carroceria arredondada, para-brisa e quatro rodas. Mesmas cores da moto. */
-fun carBitmap(density: Float, destaque: Boolean, proprio: Boolean): Bitmap {
+/**
+ * Carro visto de cima, apontando para o norte: carroceria arredondada, para-brisa e quatro rodas. Cinza para o amigo de
+ * carro na estrada, laranja para o próprio carro procurando rolê.
+ */
+fun carBitmap(density: Float, proprio: Boolean): Bitmap {
     val size = (56 * density).toInt().coerceAtLeast(2)
     val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val c = Canvas(bmp)
@@ -94,15 +84,6 @@ fun carBitmap(density: Float, destaque: Boolean, proprio: Boolean): Bitmap {
     val cx = s / 2f
     val pal = if (proprio) ORANGE else GRAY
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    if (destaque) {
-        paint.style = Paint.Style.FILL
-        paint.color = RING_FILL
-        c.drawCircle(cx, cx, s * 0.47f, paint)
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 2.5f * density
-        paint.color = RING_STROKE
-        c.drawCircle(cx, cx, s * 0.45f, paint)
-    }
     paint.style = Paint.Style.FILL
     paint.color = WHEEL
     for (y in listOf(0.2f, 0.62f)) {

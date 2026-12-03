@@ -49,6 +49,7 @@ import app.hunter.app.nearby.textoDoFim
 import app.hunter.app.nearby.vagasLivresTexto
 import app.hunter.app.nearby.faixaProcurando
 import app.hunter.app.nearby.rotulo
+import app.hunter.app.nearby.tituloDoBoneco
 import app.hunter.nearby.Distancia
 import app.hunter.nearby.MotivoDenuncia
 import app.hunter.nearby.MotivoFim
@@ -219,6 +220,34 @@ fun NearbyRiderCard(
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
+        }
+        ModeracaoBotoes(enviando, onBloquear, onDenunciar)
+    }
+}
+
+/**
+ * Cartão mínimo do boneco de quem só está aparecendo no mapa (não procura rolê): não há o que mostrar além do tipo de
+ * veículo e da distância aproximada, só "Bloquear" e "Denunciar" (pela sessão opaca, como no cartão do rolê).
+ */
+@Composable
+fun BonecoCard(
+    vizinho: Vizinho,
+    distancia: String?,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    enviando: Boolean = false,
+    onBloquear: () -> Unit = {},
+    onDenunciar: (MotivoDenuncia) -> Unit = {},
+) {
+    FloatingCard(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(tituloDoBoneco(vizinho.veiculo), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                if (distancia != null) {
+                    Text(distancia, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Fechar", Modifier.size(20.dp)) }
         }
         ModeracaoBotoes(enviando, onBloquear, onDenunciar)
     }

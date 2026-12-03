@@ -13,20 +13,6 @@ class NearbyMappingTest {
         Vizinho(sessao, lat, lon, rumo, PreferenciaVista(Ritmo.ANIMADO, Distancia.DE50A150, Parada.MIRANTE), combina)
 
     @Test
-    fun `propriedades do mapa usam a sessao como id e o rumo`() {
-        val f = viz(rumo = 135.5, combina = true, lat = -20.1, lon = -40.2).toRiderFeature()
-        assertEquals(RiderFeature("sessao-1", -20.1, -40.2, 135.5, true, RIDER_ICON_COMBINA), f)
-    }
-
-    @Test
-    fun `sem rumo a moto aponta para o norte e sem combinar usa o icone cinza`() {
-        val f = viz(rumo = null, combina = false).toRiderFeature()
-        assertEquals(0.0, f.rumo)
-        assertEquals(false, f.destaque)
-        assertEquals(RIDER_ICON, f.icon)
-    }
-
-    @Test
     fun `marcador proprio vira a moto laranja so enquanto procura`() {
         assertEquals("rider-self", ownMarkerIcon(true))
         assertEquals("me", ownMarkerIcon(false))
@@ -95,14 +81,6 @@ class NearbyEncounterMappingTest {
         assertEquals(null, textoDoErro("posicao_implausivel", null))
         assertEquals("Algo deu errado. Tente de novo", textoDoErro("codigo_novo", null))
     }
-
-    @Test
-    fun `participante sem posicao nao vira moto`() {
-        val sem = app.hunter.nearby.Participante("s", null, null, false, null, null, false)
-        assertEquals(null, sem.toRiderFeatureOrNull())
-        val com = app.hunter.nearby.Participante("s", -20.0, -40.0, true, 1.0, 3.0, false)
-        assertEquals(RiderFeature("s", -20.0, -40.0, 0.0, false, RIDER_ICON), com.toRiderFeatureOrNull())
-    }
 }
 
 class AvisoPontoLongeTest {
@@ -132,10 +110,7 @@ class AvisoPontoLongeTest {
     }
 
     @Test
-    fun `icones de carro so trocam no role de carro`() {
-        assertEquals("rider", iconeDoVeiculo(RIDER_ICON, false))
-        assertEquals("car", iconeDoVeiculo(RIDER_ICON, true))
-        assertEquals("car-combina", iconeDoVeiculo(RIDER_ICON_COMBINA, true))
+    fun `marcador proprio de carro procurando rolê`() {
         assertEquals("car-self", ownMarkerIcon(true, true))
         assertEquals("me", ownMarkerIcon(false, true))
     }

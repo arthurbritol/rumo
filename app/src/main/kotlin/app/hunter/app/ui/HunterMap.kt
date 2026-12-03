@@ -35,15 +35,19 @@ import app.hunter.app.nearby.ENCOUNTER_ICON
 import app.hunter.app.nearby.OWN_ICON_SEARCHING
 import app.hunter.app.nearby.PROPOSAL_ICON
 import app.hunter.app.nearby.PROPOSAL_ICON_COMBINA
-import app.hunter.app.nearby.RIDER_ICON
-import app.hunter.app.nearby.RIDER_ICON_COMBINA
+import app.hunter.app.nearby.BonecoFeature
+import app.hunter.app.nearby.DURACAO_BONECO_MS
+import app.hunter.app.nearby.bonecoFeatures
+import app.hunter.app.nearby.chaveDaSeta
+import app.hunter.app.nearby.chaveDoIcone
 import app.hunter.app.nearby.ownMarkerIcon
+import app.hunter.app.nearby.precisaAnimar
+import app.hunter.app.nearby.quadroDosBonecos
 import app.hunter.app.nearby.toProposalFeature
-import app.hunter.app.nearby.toRiderFeature
-import app.hunter.app.nearby.toRiderFeatureOrNull
 import app.hunter.nearby.Participante
 import app.hunter.nearby.Ponto
 import app.hunter.nearby.Proposta
+import app.hunter.nearby.Veiculo
 import app.hunter.nearby.Vizinho
 import app.hunter.model.GeoBox
 import app.hunter.model.TrackPoint
@@ -67,6 +71,8 @@ import org.maplibre.android.style.layers.PropertyFactory.circleStrokeWidth
 import org.maplibre.android.style.layers.PropertyFactory.iconAllowOverlap
 import org.maplibre.android.style.layers.PropertyFactory.iconIgnorePlacement
 import org.maplibre.android.style.layers.PropertyFactory.iconImage
+import org.maplibre.android.style.layers.PropertyFactory.iconOffset
+import org.maplibre.android.style.layers.PropertyFactory.iconPitchAlignment
 import org.maplibre.android.style.layers.PropertyFactory.iconRotate
 import org.maplibre.android.style.layers.PropertyFactory.iconSize
 import org.maplibre.android.style.layers.PropertyFactory.iconRotationAlignment
@@ -149,6 +155,8 @@ private const val SRC_FRIENDS = "friends-src"
 private const val SRC_ME = "me-src"
 private const val SRC_FUEL = "fuel-src"
 private const val SRC_NEARBY = "nearby-src"
+private const val LAYER_BONECOS = "nearby-bonecos"
+private const val LAYER_SETAS = "nearby-setas"
 private const val SRC_PROPOSALS = "nearby-proposals-src"
 private const val SRC_FUEL_STATE = "fuel-state-src"
 private const val SRC_FUEL_CITY = "fuel-city-src"
@@ -181,15 +189,17 @@ fun HunterMap(
     dark: Boolean = LocalDark.current,
     me: TrackPoint? = null,
     friends: List<FriendMarker> = emptyList(),
-    /** Motos anônimas de quem procura rolê por perto (só posição aproximada e rumo). */
-    nearby: List<Vizinho> = emptyList(),
+    /** Bonecos de quem está por perto, moto e carro (só posição aproximada, rumo e tipo de veículo). */
+    bonecos: List<Vizinho> = emptyList(),
+    /** Sessão da própria pessoa no encontro: nunca vira boneco. */
+    minhaSessao: String? = null,
     /** Propostas abertas por perto: um ponto com "N de M" (ocupadas de total) em cada. */
     proposals: List<Proposta> = emptyList(),
     /** Ponto do encontro em que o usuário está (nulo fora de um). */
     encounterPoint: Ponto? = null,
     /** "Ponto escolhido" até a proposta valer; "Ponto do encontro" depois. */
     encounterPointLabel: String = "Ponto do encontro",
-    /** Participantes do encontro com posição (motos que se movem); a própria pessoa não entra aqui. */
+    /** Participantes do encontro com posição (bonecos do mesmo tipo de quem olha); a própria sessão é filtrada aqui. */
     encounterRiders: List<Participante> = emptyList(),
     /** Procurando rolê: o próprio marcador vira a moto laranja ("rider-self"). */
     nearbySearching: Boolean = false,
@@ -227,7 +237,7 @@ fun HunterMap(
     interactive: Boolean = true,
     onLongPress: ((LatLon) -> Unit)? = null,
     onFuelStationClick: (ResolvedFuelStation) -> Unit = {},
-    /** Toque numa moto por perto: recebe o id da sessão (aleatório, sem nome). */
+    /** Toque num boneco: recebe o id da sessão (aleatório, sem nome). */
     onNearbyClick: (String) -> Unit = {},
     /** Toque no ponto de uma proposta: recebe o id do encontro. */
     onProposalClick: (String) -> Unit = {},
@@ -315,9 +325,9 @@ fun HunterMap(
                         }
                     }
                 }
-                val riders = m.queryRenderedFeatures(screenPoint, "nearby-riders")
-                if (riders.isNotEmpty()) {
-                    riders.first().getStringProperty("id")?.let { id ->
+                val bonecosTocados = m.queryRenderedFeatures(screenPoint, LAYER_BONECOS)
+                if (bonecosTocados.isNotEmpty()) {
+                    bonecosTocados.first().getStringProperty("id")?.let { id ->
                         latestNearbyClick(id)
                         return@addOnMapClickListener true
                     }
@@ -414,9 +424,25 @@ fun HunterMap(
         src.setGeoJson(friendsFeatures(friends))
     }
     val rolePorCarro = app.hunter.app.veiculo.LocalTextosDoVeiculo.current.tipo == app.hunter.model.TipoVeiculo.CARRO
-    LaunchedEffect(style, nearby, encounterRiders, rolePorCarro) {
+    // Bonecos: a cada lista nova cada um anda da posição desenhada até a nova em 2 s (sem extrapolar) e fica parado.
+    val alvosBonecos = remember(bonecos, encounterRiders, minhaSessao, rolePorCarro, dark) {
+        bonecoFeatures(bonecos, encounterRiders, minhaSessao, if (rolePorCarro) Veiculo.CARRO else Veiculo.MOTO, dark)
+    }
+    val desenhados = remember(style) { HashMap<String, Pair<Double, Double>>() }
+    LaunchedEffect(style, alvosBonecos) {
         val src = style?.getSourceAs<GeoJsonSource>(SRC_NEARBY) ?: return@LaunchedEffect
-        src.setGeoJson(nearbyFeatures(nearby, encounterRiders, rolePorCarro))
+        val partida = HashMap(desenhados)
+        val animar = precisaAnimar(partida, alvosBonecos)
+        val inicio = SystemClock.uptimeMillis()
+        while (true) {
+            val t = if (animar) SystemClock.uptimeMillis() - inicio else DURACAO_BONECO_MS
+            val quadro = quadroDosBonecos(partida, alvosBonecos, t)
+            desenhados.clear()
+            quadro.forEach { desenhados[it.id] = it.lat to it.lon }
+            src.setGeoJson(bonecosGeoJson(quadro))
+            if (t >= DURACAO_BONECO_MS) break
+            delay(BONECO_QUADRO_MS)
+        }
     }
     LaunchedEffect(style, proposals, encounterPoint, encounterPointLabel) {
         val src = style?.getSourceAs<GeoJsonSource>(SRC_PROPOSALS) ?: return@LaunchedEffect
@@ -753,16 +779,17 @@ private fun lugarIconSize(selecionadoId: String?): Expression =
         Expression.literal(1f),
     )
 
-/** Motos anônimas: só `id` (sessão aleatória), `rumo`, `destaque` e a imagem; nada que identifique a pessoa. */
-private fun nearbyFeatures(riders: List<Vizinho>, encounter: List<Participante>, carro: Boolean): FeatureCollection =
+/** ~30 quadros por segundo na animação dos bonecos (60 bonecos no máximo por conexão). */
+private const val BONECO_QUADRO_MS = 33L
+
+/** Bonecos: só `id` (sessão aleatória), `rumo` (ausente: sem seta) e `icone`; nada que identifique a pessoa. */
+private fun bonecosGeoJson(bonecos: List<BonecoFeature>): FeatureCollection =
     FeatureCollection.fromFeatures(
-        // Bonecos já trazem o próprio veículo; os do encontro são do mesmo tipo de quem olha.
-        (riders.map { it.toRiderFeature() } + encounter.mapNotNull { it.toRiderFeatureOrNull() }.map { it.copy(icon = app.hunter.app.nearby.iconeDoVeiculo(it.icon, carro)) }).map { r ->
-            Feature.fromGeometry(Point.fromLngLat(r.lon, r.lat)).also { f ->
-                f.addStringProperty("id", r.id)
-                f.addNumberProperty("rumo", r.rumo)
-                f.addBooleanProperty("destaque", r.destaque)
-                f.addStringProperty("icon", r.icon)
+        bonecos.map { b ->
+            Feature.fromGeometry(Point.fromLngLat(b.lon, b.lat)).also { f ->
+                f.addStringProperty("id", b.id)
+                b.rumo?.let { f.addNumberProperty("rumo", it) }
+                f.addStringProperty("icone", b.icone)
             }
         },
     )
@@ -821,7 +848,7 @@ private fun setupStyle(st: Style, density: Float, dark: Boolean, trafficTileUrl:
     }
     st.addImage("me", meBitmap(density))
     st.addImage("friend-bike", friendBikeBitmap(density))
-    st.addImage("friend-car", carBitmap(density, destaque = false, proprio = false))
+    st.addImage("friend-car", carBitmap(density, proprio = false))
     st.addImage("fuel-station", fuelStationBitmap(density))
     app.hunter.nav.perigos.Perigo.values().forEach { st.addImage(perigoIconId(it), perigoBitmap(it, (30 * density).toInt())) }
     // Uma imagem por variante (não por pessoa). A moto laranja do próprio usuário é o marcador "me".
@@ -829,12 +856,15 @@ private fun setupStyle(st: Style, density: Float, dark: Boolean, trafficTileUrl:
     app.hunter.nav.avisos.TipoAviso.entries.forEach { t ->
         listOf(false, true).forEach { antigo -> st.addImage(avisoIconId(t, antigo), avisoBitmap(t, (38 * density).toInt(), antigo)) }
     }
-    st.addImage(RIDER_ICON, riderBitmap(density, destaque = false, proprio = false))
-    st.addImage(OWN_ICON_SEARCHING, riderBitmap(density, destaque = false, proprio = true))
-    st.addImage(RIDER_ICON_COMBINA, riderBitmap(density, destaque = true, proprio = false))
-    st.addImage(app.hunter.app.nearby.CAR_ICON, carBitmap(density, destaque = false, proprio = false))
-    st.addImage(app.hunter.app.nearby.CAR_ICON_COMBINA, carBitmap(density, destaque = true, proprio = false))
-    st.addImage(app.hunter.app.nearby.OWN_ICON_SEARCHING_CARRO, carBitmap(density, destaque = false, proprio = true))
+    st.addImage(OWN_ICON_SEARCHING, riderBitmap(density))
+    st.addImage(app.hunter.app.nearby.OWN_ICON_SEARCHING_CARRO, carBitmap(density, proprio = true))
+    // Bonecos do tema deste estilo (o estilo é recarregado ao trocar de tema): moto e carro, com e sem anel, e a seta.
+    Veiculo.entries.forEach { v ->
+        listOf(false, true).forEach { anel ->
+            st.addImage(chaveDoIcone(v, anel, dark), bonecoBitmap(v, anel, dark, (BONECO_ALTURA_DP * density).toInt()))
+        }
+    }
+    st.addImage(chaveDaSeta(dark), setaBitmap(dark, (SETA_LADO_DP * density).toInt()))
     st.addImage(PROPOSAL_ICON, encounterPinBitmap(density, PIN_NORMAL))
     st.addImage(PROPOSAL_ICON_COMBINA, encounterPinBitmap(density, PIN_COMBINA))
     st.addImage(ENCOUNTER_ICON, encounterPinBitmap(density, PIN_ENCONTRO))
@@ -953,11 +983,25 @@ private fun setupStyle(st: Style, density: Float, dark: Boolean, trafficTileUrl:
             textIgnorePlacement(false),
         ),
     )
+    // Seta da base: deitada no chão (acompanha a inclinação da navegação) e girando com o rumo; só quem tem rumo.
     st.addLayer(
-        SymbolLayer("nearby-riders", SRC_NEARBY).withProperties(
-            iconImage(Expression.get("icon")),
+        SymbolLayer(LAYER_SETAS, SRC_NEARBY).withProperties(
+            iconImage(chaveDaSeta(dark)),
             iconRotate(Expression.get("rumo")),
             iconRotationAlignment("map"),
+            iconPitchAlignment("map"),
+            iconAllowOverlap(true),
+            iconIgnorePlacement(true),
+        ).also { it.setFilter(Expression.has("rumo")) },
+    )
+    // Boneco sempre de frente (nunca gira), com o centro da base no ponto: âncora embaixo, descida da parte abaixo da base.
+    st.addLayer(
+        SymbolLayer(LAYER_BONECOS, SRC_NEARBY).withProperties(
+            iconImage(Expression.get("icone")),
+            org.maplibre.android.style.layers.PropertyFactory.iconAnchor(org.maplibre.android.style.layers.Property.ICON_ANCHOR_BOTTOM),
+            iconOffset(arrayOf(0f, BONECO_ALTURA_DP * BONECO_BASE_ABAIXO)),
+            iconRotationAlignment("viewport"),
+            iconPitchAlignment("viewport"),
             iconAllowOverlap(true),
             iconIgnorePlacement(true),
         ),

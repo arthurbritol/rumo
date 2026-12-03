@@ -35,6 +35,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -107,9 +111,13 @@ import app.hunter.app.fuel.ResolvedFuelStation
 import app.hunter.app.nearby.EncontroUiState
 import app.hunter.app.nearby.NearbyUiState
 import app.hunter.app.nearby.NearbyViewModel
+import app.hunter.app.nearby.CartaoDoBoneco
 import app.hunter.app.nearby.avisoPontoLonge
+import app.hunter.app.nearby.cartaoDoBoneco
 import app.hunter.app.nearby.distanciaAproximada
 import app.hunter.app.nearby.nearbyViewModelFactory
+import app.hunter.app.nearby.pessoasPorPerto
+import app.hunter.app.nearby.rotuloInvisivel
 import app.hunter.nearby.Ponto
 import app.hunter.nearby.Preferencia
 import app.hunter.nav.Place
@@ -175,18 +183,24 @@ fun MapScreen(
     val authState by (context.applicationContext as HunterApp).account.gateway.state.collectAsStateWithLifecycle()
     val signedIn = authState is AuthState.SignedIn
     // Rolê por perto só para moto nesta versão (ROLE_PARA_CARRO): com carro ativo some o botão, a faixa, os cartões e o ponto de proposta.
-    val roleOk = rolePermitido(vm.veiculoAtivo.collectAsStateWithLifecycle().value?.tipo)
+    val tipoAtivo = vm.veiculoAtivo.collectAsStateWithLifecycle().value?.tipo
+    val roleOk = rolePermitido(tipoAtivo)
+    val meuVeiculo = if (tipoAtivo == app.hunter.model.TipoVeiculo.CARRO) app.hunter.nearby.Veiculo.CARRO else app.hunter.nearby.Veiculo.MOTO
     val nearbyAvailable = BuildConfig.NEARBY_URL.isNotBlank() && signedIn && roleOk
     val nearbyState by nearbyVm.estado.collectAsStateWithLifecycle()
     val nearbyRiders = (nearbyState as? NearbyUiState.Procurando)?.vizinhos.orEmpty()
     // Bonecos por perto (moto e carro, de todas as conexões): substituem as motos anônimas no mapa.
     val bonecos by nearbyVm.bonecos.collectAsStateWithLifecycle()
+    val invisivel by nearbyVm.invisivel.collectAsStateWithLifecycle()
+    val aceitouBonecos by nearbyVm.aceitouExplicacao.collectAsStateWithLifecycle()
+    val avisoBonecos by nearbyVm.avisoBonecos.collectAsStateWithLifecycle()
     val nearbyPref by nearbyVm.preferencia.collectAsStateWithLifecycle()
     var showNearbySheet by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     // Girar o celular recria a atividade: sobrevivem a moto/proposta tocada, o ponto marcado, a folha de rolê, a busca ligada
     // (o texto digitado não), o seguir e o encontro (mas o encontro minimizado reabre). O diálogo de preços do posto fecha.
     var selectedRider by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
-    val rider = selectedRider?.let { id -> nearbyRiders.firstOrNull { it.sessao == id } }
+    // O boneco tocado (quem procura rolê ou só aparece); quem procura também está na lista do rolê.
+    val rider = selectedRider?.let { id -> bonecos.firstOrNull { it.sessao == id } ?: nearbyRiders.firstOrNull { it.sessao == id } }
     var pendingNearbyPref by remember { mutableStateOf<Preferencia?>(null) }
     // Encontros: proposta tocada no mapa, ponto marcado com o dedo para propor, e o encontro do usuário.
     val encontro by nearbyVm.encontro.collectAsStateWithLifecycle()
@@ -335,6 +349,19 @@ fun MapScreen(
     // Bonecos por perto: publica e lê só com o mapa à vista (ou navegação), o app na tela, conta e localização.
     // A explicação única e o "Invisível" ficam no NearbyViewModel (sem aceite, nada é publicado).
     val bonecosDisponivel = BuildConfig.NEARBY_URL.isNotBlank() && signedIn && (hasLocation || locationOk)
+    // Explicação única: abre sozinha na primeira vez que o mapa aparece com conta (fora da navegação e sem outra folha
+    // aberta); fechar sem escolher adia até a próxima abertura do app. O mapa nunca fica travado por ela.
+    var explicacaoAberta by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var explicacaoAdiada by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val ocupadoComOutraFolha = showNearbySheet || searching
+    LaunchedEffect(bonecosDisponivel, mapaVisivel, aceitouBonecos, nav.active, explicacaoAdiada, ocupadoComOutraFolha) {
+        if (bonecosDisponivel && mapaVisivel && !aceitouBonecos && !nav.active && !explicacaoAdiada && !ocupadoComOutraFolha) {
+            explicacaoAberta = true
+        }
+    }
+    // Sem o aceite, o olho mostra "invisível" e o toque abre a explicação; com ele, liga e desliga.
+    val invisivelNaTela = invisivel || !aceitouBonecos
+    val tocarInvisivel: () -> Unit = { if (!aceitouBonecos) explicacaoAberta = true else nearbyVm.alternarInvisivel() }
     DisposableEffect(bonecosDisponivel, mapaVisivel, lifecycle) {
         if (!bonecosDisponivel || !mapaVisivel) {
             nearbyVm.pararBonecos()
@@ -457,6 +484,7 @@ fun MapScreen(
             if (el.camadas) add(BotaoDoMapa.Postos)
             if (el.camadas && trafficTileUrl != null) add(BotaoDoMapa.Transito)
             if (el.camadas && nearbyAvailable) add(BotaoDoMapa.Role)
+            if (el.camadas && bonecosDisponivel) add(BotaoDoMapa.Invisivel)
             if (el.recentralizar) add(BotaoDoMapa.Centralizar)
         },
     )
@@ -466,6 +494,7 @@ fun MapScreen(
             BotaoDoMapa.Postos -> vm.toggleFuelLayer()
             BotaoDoMapa.Transito -> vm.toggleTraffic()
             BotaoDoMapa.Role -> showNearbySheet = true
+            BotaoDoMapa.Invisivel -> tocarInvisivel()
             BotaoDoMapa.Centralizar -> { follow = true; nonce++; vm.clearFocus() }
         }
     }
@@ -474,6 +503,7 @@ fun MapScreen(
             BotaoDoMapa.Postos -> "Camada de postos de combustível"
             BotaoDoMapa.Transito -> "Camada de trânsito"
             BotaoDoMapa.Role -> "Procurar rolê"
+            BotaoDoMapa.Invisivel -> rotuloInvisivel(invisivelNaTela)
             BotaoDoMapa.Centralizar -> "Centralizar"
         }
     }
@@ -484,6 +514,7 @@ fun MapScreen(
                     BotaoDoMapa.Postos -> SquircleIconButton(R.drawable.fa_gas_pump, rotuloDoBotao(b), { acaoDoBotao(b) }, selected = fuelLayerEnabled)
                     BotaoDoMapa.Transito -> SquircleIconButton(R.drawable.fa_traffic_light, rotuloDoBotao(b), { acaoDoBotao(b) }, selected = trafficEnabled)
                     BotaoDoMapa.Role -> SquircleIconButton(R.drawable.fa_motorcycle, rotuloDoBotao(b), { acaoDoBotao(b) }, selected = nearbyState !is NearbyUiState.Desligado)
+                    BotaoDoMapa.Invisivel -> InvisivelButton(invisivelNaTela, { acaoDoBotao(b) })
                     BotaoDoMapa.Centralizar -> CircleButton(
                         icon = Icons.Default.LocationOn,
                         description = rotuloDoBotao(b),
@@ -536,18 +567,23 @@ fun MapScreen(
     }
     val cartaoMoto: @Composable (Modifier) -> Unit = { m ->
         if (rider != null && el.ocioso && pv == null && selectedFuelStation == null) {
-            NearbyRiderCard(
-                vizinho = rider,
-                distancia = live?.let { distanciaAproximada(it.latitude, it.longitude, rider) },
-                onClose = { selectedRider = null },
-                modifier = m,
-                enviando = nearbyEnviando,
-                onBloquear = {
-                    nearbyVm.bloquear(rider.sessao)
-                    selectedRider = null
-                },
-                onDenunciar = { motivo -> nearbyVm.denunciar(rider.sessao, motivo) },
-            )
+            val distancia = live?.let { distanciaAproximada(it.latitude, it.longitude, rider) }
+            val bloquear = {
+                nearbyVm.bloquear(rider.sessao)
+                selectedRider = null
+            }
+            val denunciar = { motivo: app.hunter.nearby.MotivoDenuncia -> nearbyVm.denunciar(rider.sessao, motivo) }
+            // Quem procura rolê (do mesmo tipo): o cartão de sempre; quem só aparece: o mínimo, com Bloquear e Denunciar.
+            when (cartaoDoBoneco(rider, meuVeiculo)) {
+                CartaoDoBoneco.ROLE -> NearbyRiderCard(
+                    vizinho = rider, distancia = distancia, onClose = { selectedRider = null }, modifier = m,
+                    enviando = nearbyEnviando, onBloquear = bloquear, onDenunciar = denunciar,
+                )
+                CartaoDoBoneco.MINIMO -> BonecoCard(
+                    vizinho = rider, distancia = distancia, onClose = { selectedRider = null }, modifier = m,
+                    enviando = nearbyEnviando, onBloquear = bloquear, onDenunciar = denunciar,
+                )
+            }
         }
     }
     val cartaoEncontro: @Composable (Modifier) -> Unit = { m ->
@@ -655,9 +691,26 @@ fun MapScreen(
         }
     }
     // Faixas de estado: rolê, aviso, encontro minimizado, offline e busca de postos.
+    val avisoBonecosNaTela = if (bonecosDisponivel) avisoBonecos else null
     val temFaixas = (nearbyAvailable && (nearbyState !is NearbyUiState.Desligado || nearbyAviso != null ||
-        (activeEncounter != null && !encounterExpanded))) || !online || fuelLayerEnabled
+        (activeEncounter != null && !encounterExpanded))) || !online || fuelLayerEnabled || avisoBonecosNaTela != null
     val faixasDeEstado: @Composable ColumnScope.() -> Unit = {
+        // "Muitas pessoas na região": discreto, sem cor de alerta (some sozinho quando o servidor volta a aceitar).
+        avisoBonecosNaTela?.let { texto ->
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                modifier = Modifier.padding(top = 8.dp),
+                shadowElevation = 2.dp,
+            ) {
+                Text(
+                    texto,
+                    Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         if (nearbyAvailable) {
             NearbyStrip(nearbyState, onClick = { showNearbySheet = true }, modifier = Modifier.padding(top = 8.dp))
             nearbyAviso?.let { NearbyNotice(it, onClose = nearbyVm::limparAviso, modifier = Modifier.padding(top = 8.dp)) }
@@ -727,11 +780,23 @@ fun MapScreen(
     }
 
     Box(Modifier.fillMaxSize().onSizeChanged { alturaMapaPx = it.height }) {
+        // Leitor de tela: "N pessoas por perto" quando os bonecos estão ligados (anunciado quando o número muda).
+        val vendoBonecos = bonecosDisponivel && mapaVisivel && aceitouBonecos
         HunterMap(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().then(
+                if (vendoBonecos) {
+                    Modifier.semantics {
+                        contentDescription = pessoasPorPerto(bonecos.size)
+                        liveRegion = LiveRegionMode.Polite
+                    }
+                } else {
+                    Modifier
+                },
+            ),
             me = live,
             friends = friends,
-            nearby = bonecos,
+            bonecos = bonecos,
+            minhaSessao = activeEncounter?.encontro?.eu,
             proposals = nearbyProposals,
             encounterPoint = activeEncounter?.encontro?.ponto ?: proposalPoint?.let { Ponto(it.lat, it.lon) },
             encounterPointLabel = if (activeEncounter != null) "Ponto do encontro" else "Ponto escolhido",
@@ -823,7 +888,12 @@ fun MapScreen(
         // em retrato, coluna à direita ABAIXO da busca e dos atalhos (dentro da pilha do topo, ver adiante).
         // Navegando, o "Avisar" fica no mesmo canto, logo acima do "centralizar" (retrato: acima da barra; paisagem: acima de Mudo/Encerrar).
         val avisarNavegando = navigating && avisosDisponivel && !searching
-        if (em.centralizarNavegando || avisarNavegando) {
+        // "Invisível" na navegação: no topo da mesma coluna, só se ela não alcançar a faixa do topo nem a pílula do encontro.
+        val invisivelNavegando = navigating && bonecosDisponivel && !searching && cabeInvisivelNaNavegacao(
+            alturaMapaDp, insetTopoDp, landscape, el.pilulaEncontro && activeEncounter != null,
+            botoesAbaixo = (if (avisarNavegando) 1 else 0) + (if (em.centralizarNavegando) 1 else 0),
+        )
+        if (em.centralizarNavegando || avisarNavegando || invisivelNavegando) {
             Column(
                 Modifier
                     .align(Alignment.BottomEnd)
@@ -832,6 +902,7 @@ fun MapScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.End,
             ) {
+                if (invisivelNavegando) InvisivelButton(invisivelNaTela, tocarInvisivel)
                 if (avisarNavegando) {
                     BotaoAvisar(
                         temPosicao = live != null,
@@ -1108,7 +1179,7 @@ fun MapScreen(
                         .windowInsetsPadding(seguros.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                         .padding(start = 12.dp, end = 12.dp, top = topo.dp)
                         .widthIn(max = 440.dp)
-                        .heightIn(max = (alturaMapaDp - insetTopoDp - topo - 290).coerceAtLeast(160).dp),
+                        .heightIn(max = (alturaMapaDp - insetTopoDp - topo - 290 - (if (invisivelNavegando) 62 else 0)).coerceAtLeast(160).dp),
                     true,
                 )
             }
@@ -1127,6 +1198,14 @@ fun MapScreen(
                     if (p == null) avisoSemPosicao(context) else avisosVm.avisar(tipo, p.latitude, p.longitude)
                 },
                 onDismiss = { showAvisarSheet = false },
+            )
+        }
+
+        if (explicacaoAberta && bonecosDisponivel && !aceitouBonecos) {
+            ExplicacaoVisibilidadeSheet(
+                onAparecer = { explicacaoAberta = false; nearbyVm.aceitarVisibilidade() },
+                onAgoraNao = { explicacaoAberta = false; nearbyVm.recusarVisibilidade() },
+                onDismiss = { explicacaoAberta = false; explicacaoAdiada = true },
             )
         }
 

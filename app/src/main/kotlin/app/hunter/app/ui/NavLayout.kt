@@ -116,8 +116,27 @@ fun formaDasAbas(classe: ClasseDeTela, abasNoMapa: Boolean, naAbaDoMapa: Boolean
     else -> FormaDasAbas.Trilho
 }
 
+/**
+ * Na navegação o "Invisível" sobe na coluna do canto de baixo à direita, acima de [botoesAbaixo] botões (Avisar,
+ * centralizar). Só aparece se a coluna não chegar à faixa/banner do topo nem à pílula do encontro: em paisagem a coluna
+ * começa 72 dp acima da borda (Mudo/Encerrar) e a pílula vai até 72 + 48 dp do topo; em retrato começa 88 dp acima
+ * (barra de baixo) e o banner vai até ~120 dp (148 com a pílula). Mapa ainda não medido (0): mostra.
+ */
+fun cabeInvisivelNaNavegacao(alturaDoMapaDp: Int, insetTopoDp: Int, paisagem: Boolean, pilulaEncontro: Boolean, botoesAbaixo: Int): Boolean {
+    if (alturaDoMapaDp <= 0) return true
+    val n = botoesAbaixo + 1
+    val coluna = (if (paisagem) 72 else 88) + n * BOTAO_DP + (n - 1) * ESPACO_BOTOES_DP + 8 /* folga */
+    val topo = insetTopoDp + when {
+        paisagem && pilulaEncontro -> 72 + 48
+        paisagem -> 8
+        pilulaEncontro -> 148
+        else -> 120
+    }
+    return alturaDoMapaDp - topo >= coluna
+}
+
 /** Botões flutuantes do mapa, na ordem em que aparecem de cima para baixo. */
-enum class BotaoDoMapa { Postos, Transito, Role, Centralizar }
+enum class BotaoDoMapa { Postos, Transito, Role, Invisivel, Centralizar }
 
 data class BotoesDoMapa(val visiveis: List<BotaoDoMapa>, val noMenuMais: List<BotaoDoMapa>) {
     val temMais: Boolean get() = noMenuMais.isNotEmpty()
