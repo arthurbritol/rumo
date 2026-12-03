@@ -13,6 +13,8 @@ enum class CategoriaPerigo(val rotulo: String, val explicacao: String, val ligad
         "Curva perigosa, zona escolar, travessia de animais, cruzamento perigoso e queda de pedras",
         ligadaPorPadrao = false,
     ),
+    /** Avisos que os usuários mandam (blitz, acidente...): só voz e cartão na navegação; os pinos são da camada própria. */
+    COMUNIDADE("Avisos da comunidade", "Blitz, acidente, buraco, obstáculo e via alagada avisados por quem está na estrada"),
     ;
 
     companion object {
@@ -46,7 +48,14 @@ enum class Perigo(
     ZONA_ESCOLAR(CategoriaPerigo.ATENCAO, "Zona escolar", intArrayOf(300)),
     TRAVESSIA_DE_ANIMAIS(CategoriaPerigo.ATENCAO, "Travessia de animais", intArrayOf(400)),
     CRUZAMENTO_PERIGOSO(CategoriaPerigo.ATENCAO, "Cruzamento perigoso", intArrayOf(200)),
-    QUEDA_DE_PEDRAS(CategoriaPerigo.ATENCAO, "Queda de pedras", intArrayOf(300));
+    QUEDA_DE_PEDRAS(CategoriaPerigo.ATENCAO, "Queda de pedras", intArrayOf(300)),
+
+    // Avisos da comunidade (ver app.hunter.nav.avisos.comoPerigoPonto): nomes e limiares iguais aos de TipoAviso.
+    COMUNIDADE_BLITZ(CategoriaPerigo.COMUNIDADE, "Blitz", intArrayOf(800, 300)),
+    COMUNIDADE_ACIDENTE(CategoriaPerigo.COMUNIDADE, "Acidente", intArrayOf(500)),
+    COMUNIDADE_BURACO(CategoriaPerigo.COMUNIDADE, "Buraco", intArrayOf(150)),
+    COMUNIDADE_OBSTACULO(CategoriaPerigo.COMUNIDADE, "Obstáculo na pista", intArrayOf(300)),
+    COMUNIDADE_ALAGAMENTO(CategoriaPerigo.COMUNIDADE, "Via alagada", intArrayOf(300));
 
     /** Maior distância de aviso (m): fora disso o perigo nem entra no cartão. */
     val alcanceM: Int get() = limiaresM.max()

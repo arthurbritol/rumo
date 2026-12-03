@@ -80,6 +80,22 @@ class AvisosViewModelTest {
     }
 
     @Test
+    fun `cada lista publicada vai para a voz e limpar esvazia`() = runTest {
+        val api = FakeAvisosApi()
+        val voz = mutableListOf<List<AvisoComunitario>>()
+        val vm = AvisosViewModel(
+            api, clock = { testScheduler.currentTime }, dispatcher = UnconfinedTestDispatcher(testScheduler),
+            aoPublicar = { voz += it },
+        )
+        val a = aviso("a")
+        api.listas += ResultadoLista.Novo(listOf(a), "\"e1\"")
+        vm.iniciarPolling { lat to lon }
+        assertEquals(listOf(a), voz.last())
+        vm.limpar()
+        assertEquals(emptyList(), voz.last())
+    }
+
+    @Test
     fun `NaoMudou mantem a lista`() = runTest {
         val r = rig()
         val a = aviso("a")

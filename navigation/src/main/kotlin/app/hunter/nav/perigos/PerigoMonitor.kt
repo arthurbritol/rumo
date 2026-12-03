@@ -25,6 +25,14 @@ object PerigoStatus {
     val categorias: StateFlow<Set<CategoriaPerigo>> = _categorias.asStateFlow()
     fun definirCategorias(c: Set<CategoriaPerigo>) { _categorias.value = c }
 
+    private val _comunidade = MutableStateFlow<List<PerigoPonto>>(emptyList())
+    /**
+     * Avisos da comunidade já convertidos ([app.hunter.nav.avisos.comoPerigoPonto]) para a voz e o cartão. O app publica aqui a
+     * cada busca (60 s, mapa à vista ou navegando) e esvazia ao sair da conta; o serviço lê sem depender da UI.
+     */
+    val comunidade: StateFlow<List<PerigoPonto>> = _comunidade.asStateFlow()
+    fun definirComunidade(l: List<PerigoPonto>) { _comunidade.value = l }
+
     @Volatile private var repo: PerigoRepositorio? = null
     /** Nulo até [iniciar] (a Application chama); sem ele, tudo vira no-op. */
     val repositorio: PerigoRepositorio? get() = repo
@@ -74,6 +82,8 @@ class PerigoMonitor(
     private val publicar: (AlertaPerigo?) -> Unit = PerigoStatus::publicar,
     private val agora: () -> Long = System::currentTimeMillis,
     private val perigos: () -> List<PerigoPonto> = { repo?.perigos?.value.orEmpty() },
+    /** Avisos da comunidade (lista à parte: os pinos do mapa não os recebem). */
+    private val comunidade: () -> List<PerigoPonto> = { PerigoStatus.comunidade.value },
 ) {
     private val avisador = AvisadorDePerigos()
     private var ultimoCalculo = Long.MIN_VALUE / 2
@@ -83,6 +93,7 @@ class PerigoMonitor(
     private var estavaAtivo = false
 
     private var listaOrigem: List<PerigoPonto>? = null
+    private var listaComunidade: List<PerigoPonto>? = null
     private var listaCategorias: Set<CategoriaPerigo>? = null
     private var listaFiltrada: List<PerigoPonto> = emptyList()
 
@@ -93,7 +104,8 @@ class PerigoMonitor(
         ultimoCalculo = t
 
         // Sem nenhuma categoria ligada não há motivo para consultar a rede. O serviço só roda navegando/gravando: 3x3.
-        val ligado = categorias().isNotEmpty()
+        // Os avisos da comunidade não vêm do repositório: só eles ligados não justificam buscar perigos fixos.
+        val ligado = categorias().any { it != CategoriaPerigo.COMUNIDADE }
         if (ligado) repo?.aoMudarPosicao(p.latitude, p.longitude, amplo = true)
         if (ligado) PerigoStatus.aoPosicaoValida?.invoke(p.latitude, p.longitude)
         if (ligado && t - ultimaTentativa >= RETENTAR_MS) { ultimaTentativa = t; repo?.tentarDeNovo() }
@@ -110,7 +122,7 @@ class PerigoMonitor(
         if (nav.active != estavaAtivo) { estavaAtivo = nav.active; avisador.reset() }
 
         val acc = p.accuracyM
-        val lista = filtrados(perigos())
+        val lista = filtrados(perigos(), comunidade())
         if (lista.isEmpty() || (acc != null && acc > PRECISAO_MAX_M)) {
             publicar(null)
             return emptyList()
@@ -135,12 +147,14 @@ class PerigoMonitor(
         publicar(null)
     }
 
-    private fun filtrados(todos: List<PerigoPonto>): List<PerigoPonto> {
+    private fun filtrados(todos: List<PerigoPonto>, daComunidade: List<PerigoPonto>): List<PerigoPonto> {
         val cats = categorias()
-        if (todos !== listaOrigem || cats != listaCategorias) {
+        if (todos !== listaOrigem || daComunidade !== listaComunidade || cats != listaCategorias) {
             listaOrigem = todos
+            listaComunidade = daComunidade
             listaCategorias = cats
-            listaFiltrada = todos.filter { it.tipo.categoria in cats }
+            val fixos = todos.filter { it.tipo.categoria in cats && it.tipo.categoria != CategoriaPerigo.COMUNIDADE }
+            listaFiltrada = if (CategoriaPerigo.COMUNIDADE in cats && daComunidade.isNotEmpty()) fixos + daComunidade else fixos
         }
         return listaFiltrada
     }

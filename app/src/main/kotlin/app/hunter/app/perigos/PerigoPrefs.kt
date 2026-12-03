@@ -10,6 +10,7 @@ object PerigoPrefs {
         CategoriaPerigo.LOMBADAS -> "perigo_lombadas"
         CategoriaPerigo.TRAVESSIAS -> "perigo_travessias"
         CategoriaPerigo.ATENCAO -> "perigo_atencao"
+        CategoriaPerigo.COMUNIDADE -> "perigo_comunidade"
     }
 
     fun ler(p: SharedPreferences): Set<CategoriaPerigo> =

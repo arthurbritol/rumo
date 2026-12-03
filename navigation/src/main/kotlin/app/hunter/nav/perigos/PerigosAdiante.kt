@@ -26,11 +26,14 @@ data class AlvoPerigo(
  * Sem rota (modo livre/gravando): os dentro de [LIVRE_ALCANCE_M] e a ±[LIVRE_ANGULO]º do rumo, só com velocidade
  * acima de [VELOCIDADE_MIN_MPS]. O perigo que já era o alvo ([alvoAtualId]) tem folga maior (histerese) para não piscar.
  * Perigo cuja `direction` aponta para o outro sentido (ou câmera cruzando a via) é ignorado.
+ * Avisos da comunidade ([CategoriaPerigo.COMUNIDADE]) só valem com rota: a até [ROTA_DESVIO_COMUNIDADE_M] do traçado à frente.
  */
 object PerigosAdiante {
     const val ROTA_ALCANCE_M = 1500.0
     const val ROTA_DESVIO_M = 30.0
     const val ROTA_DESVIO_HISTERESE_M = 40.0
+    /** Aviso da comunidade (sem direção, posição de quem avisou): vale a até 40 m da rota à frente, com ou sem histerese. */
+    const val ROTA_DESVIO_COMUNIDADE_M = 40.0
     const val LIVRE_ALCANCE_M = 600.0
     const val LIVRE_ALCANCE_HISTERESE_M = 650.0
     const val LIVRE_ANGULO = 35.0
@@ -72,13 +75,14 @@ object PerigosAdiante {
         if (rumo == null || vel <= VELOCIDADE_MIN_MPS) {
             // Parado/devagar (sinal, trânsito) ou sem rumo: não dá para escolher um alvo novo, mas o que já era o alvo
             // continua adiante enquanto estiver perto (o cartão não some no semáforo a 100 m da lombada).
-            val atual = perigos.firstOrNull { it.id == alvoAtualId } ?: return emptyList()
+            val atual = perigos.firstOrNull { it.id == alvoAtualId && it.tipo.categoria != CategoriaPerigo.COMUNIDADE } ?: return emptyList()
             val d = Geo.distanceM(aqui.lat, aqui.lon, atual.lat, atual.lon)
             return if (d <= LIVRE_ALCANCE_HISTERESE_M) listOf(AlvoPerigo(atual, d, desvioLateralM = Double.MAX_VALUE)) else emptyList()
         }
         val kx = cos(Math.toRadians(aqui.lat))
         val out = ArrayList<AlvoPerigo>()
         for (p in perigos) {
+            if (p.tipo.categoria == CategoriaPerigo.COMUNIDADE) continue // só na rota (ver doc do objeto)
             val atual = p.id == alvoAtualId
             val alcance = if (atual) LIVRE_ALCANCE_HISTERESE_M else LIVRE_ALCANCE_M
             val dx = (p.lon - aqui.lon) * kx * M_POR_GRAU
@@ -113,7 +117,11 @@ object PerigosAdiante {
             if (abs(p.lat - aqui.lat) > raioGrau || abs(p.lon - aqui.lon) * kx > raioGrau) continue
             // Procura, na janela, o trecho do traçado a até [maxDev] do perigo e o mais perto ADIANTE de quem anda: em rota
             // que passa duas vezes pela mesma rua (ida e volta), não confunde o trecho de volta com o de ida.
-            val maxDev = if (p.id == alvoAtualId) ROTA_DESVIO_HISTERESE_M else ROTA_DESVIO_M
+            val maxDev = when {
+                p.tipo.categoria == CategoriaPerigo.COMUNIDADE -> ROTA_DESVIO_COMUNIDADE_M
+                p.id == alvoAtualId -> ROTA_DESVIO_HISTERESE_M
+                else -> ROTA_DESVIO_M
+            }
             var d = Double.MAX_VALUE
             for (i in ini..fim) {
                 val a = shape[i]

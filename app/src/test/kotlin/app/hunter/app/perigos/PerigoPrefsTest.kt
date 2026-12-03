@@ -30,20 +30,27 @@ class PerigoPrefsTest {
     @Test
     fun `cada interruptor e independente e persiste`() {
         val p = memoryPrefs()
+        val c = CategoriaPerigo.COMUNIDADE
         PerigoPrefs.gravar(p, CategoriaPerigo.LOMBADAS, false)
-        assertEquals(setOf(CategoriaPerigo.RADARES, CategoriaPerigo.TRAVESSIAS), PerigoPrefs.ler(p))
+        assertEquals(setOf(CategoriaPerigo.RADARES, CategoriaPerigo.TRAVESSIAS, c), PerigoPrefs.ler(p))
         PerigoPrefs.gravar(p, CategoriaPerigo.ATENCAO, true)
-        assertEquals(setOf(CategoriaPerigo.RADARES, CategoriaPerigo.TRAVESSIAS, CategoriaPerigo.ATENCAO), PerigoPrefs.ler(p))
+        assertEquals(setOf(CategoriaPerigo.RADARES, CategoriaPerigo.TRAVESSIAS, CategoriaPerigo.ATENCAO, c), PerigoPrefs.ler(p))
         PerigoPrefs.gravar(p, CategoriaPerigo.ATENCAO, false)
         PerigoPrefs.gravar(p, CategoriaPerigo.RADARES, false)
-        assertEquals(setOf(CategoriaPerigo.TRAVESSIAS), PerigoPrefs.ler(p))
+        assertEquals(setOf(CategoriaPerigo.TRAVESSIAS, c), PerigoPrefs.ler(p))
         PerigoPrefs.gravar(p, CategoriaPerigo.LOMBADAS, true)
-        assertEquals(setOf(CategoriaPerigo.LOMBADAS, CategoriaPerigo.TRAVESSIAS), PerigoPrefs.ler(p))
+        assertEquals(setOf(CategoriaPerigo.LOMBADAS, CategoriaPerigo.TRAVESSIAS, c), PerigoPrefs.ler(p))
     }
 
     @Test
-    fun `chaves sao distintas`() {
-        assertEquals(4, CategoriaPerigo.values().map(PerigoPrefs::chave).toSet().size)
+    fun `avisos da comunidade ligados por padrao e com interruptor proprio`() {
+        val p = memoryPrefs()
+        assertEquals(true, CategoriaPerigo.COMUNIDADE in PerigoPrefs.ler(p))
+        assertEquals("perigo_comunidade", PerigoPrefs.chave(CategoriaPerigo.COMUNIDADE))
+        PerigoPrefs.gravar(p, CategoriaPerigo.COMUNIDADE, false)
+        assertEquals(CategoriaPerigo.values().toSet() - CategoriaPerigo.ATENCAO - CategoriaPerigo.COMUNIDADE, PerigoPrefs.ler(p))
+        PerigoPrefs.gravar(p, CategoriaPerigo.COMUNIDADE, true)
+        assertEquals(true, CategoriaPerigo.COMUNIDADE in PerigoPrefs.ler(p))
     }
 
     @Test

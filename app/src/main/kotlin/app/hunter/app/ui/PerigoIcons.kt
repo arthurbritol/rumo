@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import app.hunter.nav.avisos.tipoAviso
 import app.hunter.nav.perigos.Perigo
 
 /** Id da imagem do tipo no estilo do mapa (um por tipo, não por ponto). */
@@ -77,6 +78,11 @@ fun perigoBitmap(tipo: Perigo, sizePx: Int): Bitmap {
             p.style = Paint.Style.FILL; p.color = ESCURO
             c.drawRoundRect(RectF(s * 0.46f, s * 0.32f, s * 0.54f, s * 0.64f), s * 0.03f, s * 0.03f, p)
             c.drawCircle(s * 0.5f, s * 0.74f, s * 0.045f, p)
+        }
+        Perigo.COMUNIDADE_BLITZ, Perigo.COMUNIDADE_ACIDENTE, Perigo.COMUNIDADE_BURACO, Perigo.COMUNIDADE_OBSTACULO,
+        Perigo.COMUNIDADE_ALAGAMENTO -> {
+            // Aviso da comunidade (cartão do próximo perigo): o mesmo desenho do pino do aviso, sem a ponta.
+            tipo.tipoAviso()?.let { c.drawBitmap(avisoBitmap(it, sizePx, comPonta = false), 0f, 0f, null) }
         }
         Perigo.TRAVESSIA_FERROVIARIA -> {
             disco(c, p, s, AMARELO, ESCURO)

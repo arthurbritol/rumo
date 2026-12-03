@@ -9,7 +9,9 @@ import app.hunter.app.HunterApp
 import app.hunter.nav.avisos.AvisoComunitario
 import app.hunter.nav.avisos.TipoAviso
 import app.hunter.nav.avisos.Voto
+import app.hunter.nav.avisos.comoPerigoPonto
 import app.hunter.nav.avisos.quadradosParaBusca
+import app.hunter.nav.perigos.PerigoStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +42,8 @@ class AvisosViewModel(
     /** Sem posição (GPS ainda não respondeu): tenta de novo antes do intervalo cheio. */
     private val semPosicaoMs: Long = 10_000,
     private val raioKm: Double = RAIO_BUSCA_KM,
+    /** Recebe cada lista publicada (a fábrica a repassa ao [PerigoStatus.comunidade] para a voz do serviço de navegação). */
+    private val aoPublicar: (List<AvisoComunitario>) -> Unit = {},
 ) : ViewModel() {
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -226,6 +230,7 @@ class AvisosViewModel(
 
     private fun publicar() {
         _avisos.value = porQuadrado.values.flatten().distinctBy { it.id }
+        aoPublicar(_avisos.value)
     }
 
     private fun emitir(texto: String) {
@@ -241,6 +246,10 @@ class AvisosViewModel(
 fun avisosViewModelFactory(app: HunterApp): ViewModelProvider.Factory = viewModelFactory {
     initializer {
         val gateway = app.account.gateway
-        AvisosViewModel(AvisosClient(BuildConfig.NEARBY_URL, { forceRefresh -> gateway.idToken(forceRefresh) }))
+        AvisosViewModel(
+            AvisosClient(BuildConfig.NEARBY_URL, { forceRefresh -> gateway.idToken(forceRefresh) }),
+            // Voz: o serviço de navegação lê o singleton (mesmo processo), sem depender do ViewModel da tela.
+            aoPublicar = { lista -> PerigoStatus.definirComunidade(lista.map { it.comoPerigoPonto() }) },
+        )
     }
 }
