@@ -4,6 +4,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
@@ -86,10 +88,20 @@ class ValhallaClient(
             return out
         }
 
+        /** Limite estimado (km/h) pela classe da via do Valhalla; classe desconhecida ou ausente = sem estimativa. */
+        fun limiteEstimadoDaClasse(roadClass: String?): Int? = when (roadClass) {
+            "motorway" -> 100
+            "trunk" -> 80
+            "primary", "secondary" -> 60
+            "tertiary", "unclassified" -> 40
+            "residential", "service_other" -> 30
+            else -> null
+        }
+
         fun buildLimitesRequest(pontos: List<LatLon>, tipo: TipoDeRota): String {
             val costing = if (tipo == TipoDeRota.CARRO) "auto" else "motorcycle"
             return """{"encoded_polyline":"${Polyline.encode(pontos, 6).replace("\\", "\\\\")}","costing":"$costing",""" +
-                """"shape_match":"edge_walk","filters":{"attributes":["edge.speed_limit","edge.length"],"action":"include"}}"""
+                """"shape_match":"edge_walk","filters":{"attributes":["edge.speed_limit","edge.length","edge.road_class"],"action":"include"}}"""
         }
 
         /**
@@ -106,6 +118,7 @@ class ValhallaClient(
             if (!(dist > 0.0)) return emptyList()
             val comp = DoubleArray(edges.size)
             val kmh = arrayOfNulls<Int>(edges.size)
+            val est = arrayOfNulls<Int>(edges.size)
             var soma = 0.0
             edges.forEachIndexed { i, el ->
                 val e = el as? JsonObject ?: return emptyList()
@@ -114,6 +127,7 @@ class ValhallaClient(
                 comp[i] = l
                 soma += l
                 kmh[i] = e["speed_limit"]?.jsonPrimitive?.doubleOrNull?.toInt()?.takeIf { it > 0 }
+                if (kmh[i] == null) est[i] = limiteEstimadoDaClasse((e["road_class"] as? JsonPrimitive)?.contentOrNull)
             }
             if (!(soma > 0.0) || Math.abs(soma - dist) / dist > 0.15) return emptyList()
             val escala = dist / soma
@@ -123,7 +137,7 @@ class ValhallaClient(
                 val de = cum[ini] + acc * escala
                 acc += comp[i]
                 val ate = if (i == comp.lastIndex) cum[fim] else minOf(cum[ini] + acc * escala, cum[fim])
-                if (ate > de) out += Intervalo(de, ate, kmh[i])
+                if (ate > de) out += Intervalo(de, ate, kmh[i], est[i])
             }
             return out
         }

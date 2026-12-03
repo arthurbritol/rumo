@@ -112,7 +112,7 @@ class LimitesDaRotaTest {
         assertEquals(Polyline.encode(pts, 6), moto["encoded_polyline"]!!.jsonPrimitive.content)
         val f = moto["filters"]!!.jsonObject
         assertEquals("include", f["action"]!!.jsonPrimitive.content)
-        assertEquals(listOf("edge.speed_limit", "edge.length"), f["attributes"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(listOf("edge.speed_limit", "edge.length", "edge.road_class"), f["attributes"]!!.jsonArray.map { it.jsonPrimitive.content })
         val carro = Json.parseToJsonElement(ValhallaClient.buildLimitesRequest(pts, TipoDeRota.CARRO)).jsonObject
         assertEquals("auto", carro["costing"]!!.jsonPrimitive.content)
     }
@@ -203,5 +203,42 @@ class LimitesDaRotaTest {
         assertNull(l.limiteEm(Double.NaN))
         assertNull(LimitesDaRota(emptyList()).limiteEm(0.0))
         assertNotNull(l.intervalos)
+    }
+
+    @Test fun `estimadoEm devolve o estimado so em trecho sem limite real`() {
+        val l = LimitesDaRota(listOf(Intervalo(100.0, 200.0, 50), Intervalo(200.0, 300.0, null, 30), Intervalo(300.0, 400.0, null)))
+        assertNull(l.estimadoEm(150.0)) // limite real no trecho
+        assertEquals(30, l.estimadoEm(200.0))
+        assertEquals(30, l.estimadoEm(299.9))
+        assertNull(l.estimadoEm(300.0)) // trecho sem nada
+        assertNull(l.estimadoEm(99.9))
+        assertNull(l.estimadoEm(400.1))
+        assertNull(l.estimadoEm(Double.NaN))
+        assertNull(LimitesDaRota(emptyList()).estimadoEm(0.0))
+        val ultimo = LimitesDaRota(listOf(Intervalo(0.0, 100.0, null, 60)))
+        assertEquals(60, ultimo.estimadoEm(100.0)) // fim do ultimo vale
+        assertNull(ultimo.limiteEm(50.0)) // limiteEm ignora o estimado
+    }
+
+    @Test fun `parse preenche o estimado so sem limite real e pela classe`() {
+        val cum = rota(13).cumulativeM
+        val d = cum[12]
+        val r = ValhallaClient.parseLimites(
+            edges(
+                aresta(50, d * .25, ",\"road_class\":\"secondary\""),
+                aresta(null, d * .25, ",\"road_class\":\"residential\""),
+                aresta(null, d * .25, ",\"road_class\":\"bridleway\""),
+                aresta(null, d * .25),
+            ), 0, 12, cum)
+        assertEquals(listOf<Int?>(50, null, null, null), r.map { it.limiteKmh })
+        assertEquals(listOf<Int?>(null, 30, null, null), r.map { it.estimadoKmh })
+    }
+
+    @Test fun `limiteEstimadoDaClasse segue a tabela`() {
+        val tab = mapOf("motorway" to 100, "trunk" to 80, "primary" to 60, "secondary" to 60,
+            "tertiary" to 40, "unclassified" to 40, "residential" to 30, "service_other" to 30)
+        for ((c, v) in tab) assertEquals(v, ValhallaClient.limiteEstimadoDaClasse(c), c)
+        assertNull(ValhallaClient.limiteEstimadoDaClasse(null))
+        assertNull(ValhallaClient.limiteEstimadoDaClasse("xyz"))
     }
 }
