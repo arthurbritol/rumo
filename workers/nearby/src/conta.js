@@ -9,6 +9,8 @@
 //     para um aviso atrasado/repetido nunca fechar a proposta nova nem prorrogar a espera.
 //   POST /bloquear?uid=<outro>[&sentido=bloqueou|bloqueadoPor], GET /bloqueios  (Tarefa 15)
 //   POST /cota-denuncia?alvo=<uid>[&desfazer=1], POST /denunciar?por=&motivo=[&lat=&lon=][&uid=<denunciado>], GET /denuncias
+//   POST /cota-aviso?uid=<uid> -> {ok:true} | 409 {ok:false, espera:<segundos>} (avisos da comunidade:
+//     1 por 60 s e 10 por hora por pessoa, global; só o DO Avisos chama, antes de criar um aviso novo)
 //   GET /suspensao -> {ok, suspenso, ate}; POST /suspensao?acao=por|tirar (Tarefa 16; manual; `ate` fica null:
 //     a suspensão nunca expira sozinha, só o dono reverte com `tirar`)
 //   Suspensão automática (Tarefa 22): /denunciar marca suspensa quando a Conta tem 3 denúncias de uids DIFERENTES
@@ -55,6 +57,8 @@ export const MAX_MARCAS_AMIGO = 50; // marcas "quero ser amigo" ativas por pesso
 const MARCA_AMIGO_MS = 24 * 3_600_000;
 const ENTREGA_MS = 72 * 3_600_000; // confirmação (duas marcas válidas) segue pendente de ack por até 72 h
 const PRAZO_OUTRA_CONTA_MS = 2000; // prazo da pergunta à Conta do outro lado
+const COTA_AVISO_INTERVALO_MS = 60_000; // avisos da comunidade: no máximo 1 a cada 60 s
+const COTA_AVISOS_HORA = 10; // e 10 por hora
 export const INDICE_UID = "__indice__";
 const MAX_INDICE = 500;
 export const MOTIVOS_DENUNCIA = ["incomodo", "comportamento", "falso", "outro"];
@@ -78,7 +82,7 @@ export class Conta {
     if (["/amigo", "/amigo-marca", "/amigo-confirmar", "/amigos-confirmados", "/amigo-entregue"].includes(url.pathname)) {
       return this.amigos(request, url);
     }
-    if (["/bloquear", "/bloqueios", "/cota-denuncia", "/denunciar", "/denuncias", "/suspensao", "/indice", "/indice-add"].includes(url.pathname)) {
+    if (["/bloquear", "/bloqueios", "/cota-denuncia", "/cota-aviso", "/denunciar", "/denuncias", "/suspensao", "/indice", "/indice-add"].includes(url.pathname)) {
       return this.seguranca(request, url);
     }
     if (url.pathname !== "/abrir" && url.pathname !== "/fechar") return json({ ok: false, erro: "nao_encontrado" }, 404);
@@ -283,6 +287,23 @@ export class Conta {
         // `simular=1`: só confere os tetos (a Celula usa para responder igual sem gravar).
         if (url.searchParams.get("simular") !== "1") await this.ctx.storage.put("bloqueios", b);
       }
+      return json({ ok: true });
+    }
+
+    if (url.pathname === "/cota-aviso") {
+      // Na Conta de quem avisa: grava o horário só quando libera (recusa não gasta cota).
+      const uid = url.searchParams.get("uid") ?? "";
+      if (!UID_RE.test(uid)) return json({ ok: false, erro: "parametro_invalido" }, 400);
+      const feitos = ((await this.ctx.storage.get("cotaAvisos")) ?? []).filter((t) => agora - t < COTA_JANELA_MS);
+      const ultimo = feitos.at(-1);
+      if (ultimo !== undefined && agora - ultimo < COTA_AVISO_INTERVALO_MS) {
+        return json({ ok: false, espera: Math.ceil((ultimo + COTA_AVISO_INTERVALO_MS - agora) / 1000) }, 409);
+      }
+      if (feitos.length >= COTA_AVISOS_HORA) {
+        return json({ ok: false, espera: Math.ceil((feitos[0] + COTA_JANELA_MS - agora) / 1000) }, 409);
+      }
+      feitos.push(agora);
+      await this.ctx.storage.put("cotaAvisos", feitos);
       return json({ ok: true });
     }
 

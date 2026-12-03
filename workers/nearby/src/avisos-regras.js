@@ -1,0 +1,102 @@
+// Regras puras dos avisos da comunidade (blitz, acidente, buraco, obstáculo, via alagada).
+// Sem I/O e sem relógio próprio: quem chama passa `agora`. Usadas pelo DO `Avisos` e pelo roteador.
+//
+// Aviso guardado: {id, tipo, lat, lon, criadoEm, confirmadoEm, votos: {uid: "sim"|"nao"}}.
+// `votos` (com os uids) nunca sai do servidor: o que vai ao app é sempre `visao()`.
+
+const H = 3_600_000;
+
+export const TIPOS = ["blitz", "acidente", "buraco", "obstaculo", "alagamento"];
+
+// Validade sem nenhum "sim" novo, contada do último "sim" (ou da criação).
+export const VALIDADE_MS = {
+  blitz: 3 * H,
+  acidente: 3 * H,
+  obstaculo: 6 * H,
+  alagamento: 12 * H,
+  buraco: 14 * 24 * H,
+};
+
+export const LIMITE_NAO = 6; // pessoas diferentes em "não" que derrubam o aviso (mais de 5)
+export const RAIO_DUPLICATA_M = 150; // mesmo tipo ativo até aqui vira voto "sim" em vez de aviso novo
+export const RAIO_VOTO_M = 2000; // só vota quem está até aqui do aviso
+export const MAX_POR_CELULA = 300; // máximo devolvido pelo GET (maior confirmadoEm primeiro)
+
+// Mesmo retângulo do Brasil do roteador (index.js) e do Worker de trânsito.
+const BRASIL = { south: -34.0, north: 6.0, west: -74.5, east: -33.5 };
+
+// Id do aviso: quadrado canônico (o mesmo CELL_RE do index.js) + 16 hex aleatórios.
+export const ID_AVISO_RE = /^(0|-?[1-9]\d{0,2}):(0|-?[1-9]\d{0,3}):[0-9a-f]{16}$/;
+
+const ehTipo = (t) => typeof t === "string" && TIPOS.includes(t);
+
+export function posicaoValida(lat, lon) {
+  return typeof lat === "number" && typeof lon === "number" && Number.isFinite(lat) && Number.isFinite(lon) &&
+    lat >= BRASIL.south && lat <= BRASIL.north && lon >= BRASIL.west && lon <= BRASIL.east;
+}
+
+const ehObjeto = (o) => o !== null && typeof o === "object" && !Array.isArray(o);
+
+// Corpo do POST /avisos. Nunca lança.
+export function validarCriacao(corpo) {
+  if (!ehObjeto(corpo)) return { ok: false, erro: "mensagem_invalida" };
+  if (!ehTipo(corpo.tipo)) return { ok: false, erro: "tipo_invalido" };
+  if (!posicaoValida(corpo.lat, corpo.lon)) return { ok: false, erro: "posicao_invalida" };
+  return { ok: true, tipo: corpo.tipo, lat: corpo.lat, lon: corpo.lon };
+}
+
+// Corpo do POST /avisos/<id>/voto. Nunca lança.
+export function validarVoto(corpo) {
+  if (!ehObjeto(corpo)) return { ok: false, erro: "mensagem_invalida" };
+  if (corpo.voto !== "sim" && corpo.voto !== "nao") return { ok: false, erro: "mensagem_invalida" };
+  if (!posicaoValida(corpo.lat, corpo.lon)) return { ok: false, erro: "posicao_invalida" };
+  return { ok: true, voto: corpo.voto, lat: corpo.lat, lon: corpo.lon };
+}
+
+// Aviso novo: o autor já conta como um "sim".
+export function novoAviso({ id, tipo, lat, lon, uid, agora }) {
+  return { id, tipo, lat, lon, criadoEm: agora, confirmadoEm: agora, votos: { [uid]: "sim" } };
+}
+
+function contar(aviso) {
+  let sim = 0;
+  let nao = 0;
+  for (const v of Object.values(aviso.votos ?? {})) {
+    if (v === "sim") sim++;
+    else if (v === "nao") nao++;
+  }
+  return { sim, nao };
+}
+
+export function desmentido(aviso) {
+  return contar(aviso).nao >= LIMITE_NAO;
+}
+
+export function ativo(aviso, agora) {
+  const validade = VALIDADE_MS[aviso?.tipo];
+  if (!validade) return false;
+  return agora < aviso.confirmadoEm + validade && !desmentido(aviso);
+}
+
+// Devolve uma cópia com o voto da pessoa (um por pessoa; trocar vale). Só "sim" renova `confirmadoEm`.
+export function registrarVoto(aviso, uid, voto, agora) {
+  const votos = { ...aviso.votos, [uid]: voto };
+  return { ...aviso, votos, confirmadoEm: voto === "sim" ? agora : aviso.confirmadoEm };
+}
+
+// O que o app vê: contagens e o voto de quem pergunta; nenhum uid.
+export function visao(aviso, uid) {
+  const { sim, nao } = contar(aviso);
+  const meu = Object.prototype.hasOwnProperty.call(aviso.votos ?? {}, uid) ? aviso.votos[uid] : null;
+  return {
+    id: aviso.id,
+    tipo: aviso.tipo,
+    lat: aviso.lat,
+    lon: aviso.lon,
+    criadoEm: aviso.criadoEm,
+    confirmadoEm: aviso.confirmadoEm,
+    sim,
+    nao,
+    meuVoto: meu === "sim" || meu === "nao" ? meu : null,
+  };
+}

@@ -8,7 +8,8 @@ workers_dev = true
 [vars]
 FIREBASE_PROJECT_ID = "rumo-nov"
 
-# Durable Objects: uma Celula por quadrado de 1° x 1° e uma Conta por pessoa.
+# Durable Objects: uma Celula por quadrado de 1° x 1°, uma Conta por pessoa e um Avisos
+# (avisos da comunidade) por quadrado de 1° x 1°.
 [[durable_objects.bindings]]
 name = "CELULA"
 class_name = "Celula"
@@ -17,6 +18,14 @@ class_name = "Celula"
 name = "CONTA"
 class_name = "Conta"
 
+[[durable_objects.bindings]]
+name = "AVISOS"
+class_name = "Avisos"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Celula", "Conta"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Avisos"]

@@ -7,6 +7,12 @@
 //     -> {uid, suspenso}. Rotas do dono: nunca passam pelo /ws nem levam x-rumo-*, nada disso vai ao app.
 //   GET /ws?cell=<id>&enc=<id do encontro>&t=<token>        -> conexão extra do encontro: `cell` é o
 //     quadrado do PONTO marcado (o dono do encontro), mesmo que a pessoa esteja em outro quadrado
+//   Avisos da comunidade (Authorization: Bearer <ID token do Firebase>; ver avisos.js):
+//     GET  /avisos?cell=<lat>:<lon>  [If-None-Match]  -> DO Avisos do quadrado
+//     POST /avisos {tipo,lat,lon}                      -> DO Avisos do quadrado do ponto
+//     POST /avisos/<lat>:<lon>:<16 hex>/voto {voto,lat,lon} -> DO Avisos do quadrado do ID (não de quem vota)
+//     Corpo até 2 KB; JSON malformado 400 mensagem_invalida. O DO recebe só x-rumo-uid/x-rumo-cell
+//     definidos aqui (nenhum cabeçalho do cliente, nem o token).
 //
 // O Worker confere o ID token do Firebase e só ele define os cabeçalhos internos
 // x-rumo-uid / x-rumo-exp / x-rumo-cell / x-rumo-enc em que a Celula confia (qualquer x-rumo-* do cliente é apagado). Nada do cliente com esses nomes passa.
@@ -15,9 +21,12 @@
 import { verifyIdToken, fetchGoogleKeys } from "./auth.js";
 import { ID_ENCONTRO_RE } from "./protocol.js";
 import { INDICE_UID } from "./conta.js";
+import { validarCriacao, validarVoto, ID_AVISO_RE } from "./avisos-regras.js";
+import { cellId } from "./geo.js";
 
 export { Celula } from "./celula.js";
 export { Conta } from "./conta.js";
+export { Avisos } from "./avisos.js";
 
 // Mesmo retângulo do Worker de trânsito (traffic-proxy), com folga nas fronteiras.
 const BRAZIL = { south: -34.0, north: 6.0, west: -74.5, east: -33.5 };
@@ -94,12 +103,113 @@ async function admin(request, env, url) {
   }
 }
 
+// --- avisos da comunidade ---
+
+const MAX_CORPO = 2048; // bytes
+const VOTO_PATH_RE = /^\/avisos\/([^/]+)\/voto$/;
+const jsonAvisos = (corpo, status) =>
+  new Response(JSON.stringify(corpo), {
+    status,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+
+// Lê o corpo JSON com teto de tamanho (também sem content-length). Falha: undefined (vira mensagem_invalida).
+async function lerJson(request) {
+  const cl = request.headers.get("content-length");
+  if (cl !== null && !(Number(cl) <= MAX_CORPO)) return undefined;
+  if (!request.body) return undefined;
+  const leitor = request.body.getReader();
+  const partes = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await leitor.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_CORPO) {
+        leitor.cancel().catch(() => {});
+        return undefined;
+      }
+      partes.push(value);
+    }
+    const bytes = new Uint8Array(total);
+    let i = 0;
+    for (const p of partes) { bytes.set(p, i); i += p.byteLength; }
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return undefined;
+  }
+}
+
+async function avisos(request, env, url, deps) {
+  const mVoto = VOTO_PATH_RE.exec(url.pathname);
+  const raiz = url.pathname === "/avisos";
+  if (!raiz && !mVoto) return jsonAvisos({ erro: "nao_encontrado" }, 404);
+  const permitidos = raiz ? ["GET", "POST"] : ["POST"];
+  if (!permitidos.includes(request.method)) return jsonAvisos({ erro: "metodo" }, 405);
+  if (!env?.FIREBASE_PROJECT_ID || !env?.AVISOS) return jsonAvisos({ erro: "server not configured" }, 500);
+
+  const m = /^Bearer (\S+)$/.exec(request.headers.get("Authorization") ?? "");
+  if (!m) return jsonAvisos({ erro: "nao_autorizado" }, 401);
+  let ident;
+  try {
+    ident = await verifyIdToken(m[1], {
+      projectId: env.FIREBASE_PROJECT_ID,
+      now: deps.now,
+      getKeys: deps.getKeys ?? (() => fetchGoogleKeys()),
+    });
+  } catch {
+    return jsonAvisos({ erro: "nao_autorizado" }, 401);
+  }
+  if (ident.uid === INDICE_UID) return jsonAvisos({ erro: "nao_autorizado" }, 401);
+
+  // Cabeçalhos novos: nada do cliente (x-rumo-*, token) chega ao DO, só o If-None-Match do GET.
+  const headers = new Headers({ "x-rumo-uid": ident.uid });
+  let cell;
+  let caminho;
+  let corpo = null;
+  if (raiz && request.method === "GET") {
+    cell = url.searchParams.get("cell") ?? "";
+    if (!cellNoBrasil(cell)) return jsonAvisos({ erro: "quadrado_invalido" }, 404);
+    caminho = "/lista";
+    const inm = request.headers.get("If-None-Match");
+    if (inm) headers.set("if-none-match", inm);
+  } else if (raiz) {
+    const v = validarCriacao(await lerJson(request));
+    if (!v.ok) return jsonAvisos({ erro: v.erro }, 400);
+    cell = cellId(v.lat, v.lon);
+    if (!cellNoBrasil(cell)) return jsonAvisos({ erro: "posicao_invalida" }, 400);
+    caminho = "/criar";
+    corpo = { tipo: v.tipo, lat: v.lat, lon: v.lon };
+  } else {
+    let id = mVoto[1];
+    try { id = decodeURIComponent(id); } catch { /* fica como veio e o formato recusa */ }
+    if (!ID_AVISO_RE.test(id)) return jsonAvisos({ erro: "inexistente" }, 404);
+    cell = id.split(":").slice(0, 2).join(":");
+    if (!cellNoBrasil(cell)) return jsonAvisos({ erro: "inexistente" }, 404);
+    const v = validarVoto(await lerJson(request));
+    if (!v.ok) return jsonAvisos({ erro: v.erro }, 400);
+    caminho = "/voto";
+    corpo = { id, voto: v.voto, lat: v.lat, lon: v.lon };
+  }
+  headers.set("x-rumo-cell", cell);
+  if (corpo) headers.set("content-type", "application/json");
+
+  const stub = env.AVISOS.get(env.AVISOS.idFromName(cell));
+  return stub.fetch(new Request(`https://avisos${caminho}`, {
+    method: corpo ? "POST" : "GET",
+    headers,
+    body: corpo ? JSON.stringify(corpo) : undefined,
+  }));
+}
+
 // Roteador testável: `deps.getKeys` e `deps.now` são injetáveis.
 export async function handle(request, env, deps = {}) {
   const url = new URL(request.url);
 
   if (url.pathname === "/health") return texto("ok", 200);
   if (url.pathname === "/admin/denuncias" || url.pathname === "/admin/suspensao") return admin(request, env, url);
+  if (url.pathname === "/avisos" || url.pathname.startsWith("/avisos/")) return avisos(request, env, url, deps);
   if (url.pathname !== "/ws" || request.method !== "GET") return texto("não encontrado", 404);
 
   // Ambiente incompleto: erro genérico, antes de mexer no token.

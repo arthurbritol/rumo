@@ -1,0 +1,119 @@
+// Regras puras dos avisos da comunidade: validade por tipo, votos, desmentido, visão sem uid e validação.
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  TIPOS, VALIDADE_MS, LIMITE_NAO, RAIO_DUPLICATA_M, RAIO_VOTO_M, MAX_POR_CELULA,
+  ativo, registrarVoto, desmentido, visao, novoAviso, validarCriacao, validarVoto, ID_AVISO_RE,
+} from "../src/avisos-regras.js";
+
+const H = 3_600_000;
+const T0 = 1_700_000_000_000;
+const base = (tipo = "blitz", extra = {}) => novoAviso({ id: "-21:-41:0123456789abcdef", tipo, lat: -20.3, lon: -40.3, uid: "autor", agora: T0, ...extra });
+
+test("constantes do spec", () => {
+  assert.deepEqual(TIPOS, ["blitz", "acidente", "buraco", "obstaculo", "alagamento"]);
+  assert.deepEqual(VALIDADE_MS, { blitz: 3 * H, acidente: 3 * H, obstaculo: 6 * H, alagamento: 12 * H, buraco: 14 * 24 * H });
+  assert.equal(LIMITE_NAO, 6);
+  assert.equal(RAIO_DUPLICATA_M, 150);
+  assert.equal(RAIO_VOTO_M, 2000);
+  assert.equal(MAX_POR_CELULA, 300);
+});
+
+test("ativo expira por tipo no limite exato", () => {
+  for (const [tipo, ms] of Object.entries(VALIDADE_MS)) {
+    const a = base(tipo);
+    assert.equal(ativo(a, T0), true, tipo);
+    assert.equal(ativo(a, T0 + ms - 1), true, tipo);
+    assert.equal(ativo(a, T0 + ms), false, tipo);
+  }
+});
+
+test("um sim renova a validade inteira; um não não renova", () => {
+  let a = base("blitz");
+  a = registrarVoto(a, "outro", "nao", T0 + 2 * H);
+  assert.equal(ativo(a, T0 + 3 * H), false);
+  a = registrarVoto(a, "mais", "sim", T0 + 2 * H);
+  assert.equal(a.confirmadoEm, T0 + 2 * H);
+  assert.equal(ativo(a, T0 + 5 * H - 1), true);
+  assert.equal(ativo(a, T0 + 5 * H), false);
+  assert.equal(a.criadoEm, T0);
+});
+
+test("autor entra como sim; registrarVoto é puro e conta cada pessoa uma vez", () => {
+  const a = base();
+  assert.deepEqual(a.votos, { autor: "sim" });
+  const b = registrarVoto(a, "x", "sim", T0 + 1);
+  assert.deepEqual(a.votos, { autor: "sim" }, "original intacto");
+  const c = registrarVoto(b, "x", "sim", T0 + 2);
+  assert.deepEqual(visao(c, "x").sim, 2);
+  // troca sim -> não e não -> sim
+  const d = registrarVoto(c, "x", "nao", T0 + 3);
+  assert.equal(visao(d, "x").sim, 1);
+  assert.equal(visao(d, "x").nao, 1);
+  const e = registrarVoto(d, "x", "sim", T0 + 4);
+  assert.equal(visao(e, "x").nao, 0);
+  assert.equal(visao(e, "x").sim, 2);
+  // o autor pode trocar
+  const f = registrarVoto(e, "autor", "nao", T0 + 5);
+  assert.equal(visao(f, "autor").meuVoto, "nao");
+  assert.equal(visao(f, "autor").sim, 1);
+});
+
+test("5 não mantém; 6 não desmente (e deixa de estar ativo)", () => {
+  let a = base("buraco");
+  for (let i = 0; i < 5; i++) a = registrarVoto(a, `n${i}`, "nao", T0 + i);
+  assert.equal(desmentido(a), false);
+  assert.equal(ativo(a, T0 + 10), true);
+  a = registrarVoto(a, "n4", "nao", T0 + 11); // mesma pessoa de novo não conta
+  assert.equal(desmentido(a), false);
+  a = registrarVoto(a, "n5", "nao", T0 + 12);
+  assert.equal(desmentido(a), true);
+  assert.equal(ativo(a, T0 + 13), false);
+  // quem trocou para sim sai da conta
+  a = registrarVoto(a, "n0", "sim", T0 + 14);
+  assert.equal(desmentido(a), false);
+});
+
+test("visao não contém uid nem votos", () => {
+  let a = base();
+  a = registrarVoto(a, "uid-segredo", "nao", T0 + 1);
+  const v = visao(a, "uid-segredo");
+  assert.deepEqual(Object.keys(v).sort(), ["confirmadoEm", "criadoEm", "id", "lat", "lon", "meuVoto", "nao", "sim", "tipo"]);
+  const txt = JSON.stringify(v);
+  assert.ok(!txt.includes("uid-segredo"));
+  assert.ok(!txt.includes("autor"));
+  assert.ok(!txt.includes("votos"));
+  assert.equal(v.meuVoto, "nao");
+  assert.equal(visao(a, "ninguem").meuVoto, null);
+});
+
+test("validarCriacao: tipo e posição inválidos viram erro sem lançar", () => {
+  assert.deepEqual(validarCriacao({ tipo: "blitz", lat: -20.3, lon: -40.3 }), { ok: true, tipo: "blitz", lat: -20.3, lon: -40.3 });
+  for (const tipo of ["", "Blitz", "radar", 3, null, undefined, "__proto__", "toString"]) {
+    assert.deepEqual(validarCriacao({ tipo, lat: -20.3, lon: -40.3 }), { ok: false, erro: "tipo_invalido" }, String(tipo));
+  }
+  for (const [lat, lon] of [[NaN, -40], [-20, NaN], ["-20.3", -40.3], [-20.3, "-40.3"], [null, -40], [Infinity, -40],
+    [40.7, -74], [-20, 10], [-60, -40], [undefined, undefined], [-20, -80]]) {
+    assert.deepEqual(validarCriacao({ tipo: "buraco", lat, lon }), { ok: false, erro: "posicao_invalida" }, `${lat},${lon}`);
+  }
+  for (const corpo of [null, "x", 5, [], undefined]) {
+    assert.deepEqual(validarCriacao(corpo), { ok: false, erro: "mensagem_invalida" });
+  }
+});
+
+test("validarVoto: voto e posição", () => {
+  assert.deepEqual(validarVoto({ voto: "sim", lat: -20.3, lon: -40.3 }), { ok: true, voto: "sim", lat: -20.3, lon: -40.3 });
+  assert.deepEqual(validarVoto({ voto: "nao", lat: -20.3, lon: -40.3 }).ok, true);
+  for (const voto of ["talvez", "", null, 1, "SIM"]) {
+    assert.deepEqual(validarVoto({ voto, lat: -20.3, lon: -40.3 }), { ok: false, erro: "mensagem_invalida" });
+  }
+  assert.deepEqual(validarVoto({ voto: "sim", lat: "x", lon: -40 }), { ok: false, erro: "posicao_invalida" });
+  assert.deepEqual(validarVoto([]), { ok: false, erro: "mensagem_invalida" });
+});
+
+test("formato do id do aviso", () => {
+  for (const id of ["-21:-41:0123456789abcdef", "0:-50:ffffffffffffffff", "5:-60:0000000000000000"]) assert.ok(ID_AVISO_RE.test(id), id);
+  for (const id of ["-21:-41:0123456789ABCDEF", "-021:-41:0123456789abcdef", "-21:-41:0123", "-21:-41", "x:y:0123456789abcdef", "-0:-41:0123456789abcdef"]) {
+    assert.ok(!ID_AVISO_RE.test(id), id);
+  }
+});
