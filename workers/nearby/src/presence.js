@@ -17,7 +17,6 @@ const SALTO_MAX_M = 50_000;
 const SALTO_JANELA_MS = 60_000;
 const SEM_SINAL_MS = 120_000;
 const PISO_UPDATE_MS = 10_000; // intervalo mínimo entre posições aceitas por conexão
-const MARGEM_DESVIO_M = 150; // o desvio é de no máximo 100 m; folga só para descartar quem está longe
 export const RAIO_BONECOS_KM = 5;
 export const MAX_BONECOS = 60;
 const HIST_PASSO_MS = 20_000; // amostras do histórico de "parado" a cada 20 s, no mínimo
@@ -179,62 +178,75 @@ export class Presence {
     return this.listaPara({ connId, uid: eu.uid, pos: eu.pos, rolê: eu.rolê, completo: eu.vis }, { ...opts, oculta });
   }
 
-  // Lista para um "espectador": a própria conexão da presença ou um leitor (tipo oposto de
-  // veículo, ou quem ficou invisível), que não está na presença. O pertencimento compara a posição
-  // REAL de quem pergunta com a posição APROXIMADA do alvo: senão, mexer a própria posição e o raio
-  // revelaria a posição real do alvo por busca binária. Pelo mesmo motivo o corte em 60 e a ordem
-  // usam a distância até a posição aproximada.
-  //   viewer: { connId?, uid, pos, rolê? (null = não procura), completo? (default true) }
-  async listaPara(viewer, { oculta = null, isento = null, ligado = true } = {}) {
+  async listaPara(viewer, opts = {}) {
     if (!viewer?.pos) return [];
-    const completo = viewer.completo ?? true;
-    const meuRolê = viewer.rolê ?? null;
+    return this.listaDe(viewer, await this.alvos(opts), opts);
+  }
+
+  // Quem pode aparecer agora, já resolvido UMA vez por rodada de envio (a Celula reaproveita para
+  // cada pessoa que olha): com sinal, com posição, não sumido por parado (visível-só fora de
+  // encontro) e com a posição desviada calculada. Só memória: leva o uid, nunca é enviado.
+  async alvos({ isento = null, ligado = true } = {}) {
     const agora = this.now();
     const limite = agora - SEM_SINAL_MS;
     const dia = new Date(agora).toISOString().slice(0, 10);
-    const candidatos = [];
+    const lista = [];
     for (const [id, o] of this.pessoas) {
-      if (id === viewer.connId || o.uid === viewer.uid || !o.pos || o.visto < limite) continue;
-      if (oculta && oculta(o.uid)) continue;
+      if (!o.pos || o.visto < limite) continue;
       const procurando = o.rolê !== null && o.rolê !== undefined;
       if (!procurando) {
-        if (!completo || !ligado) continue;
+        if (!ligado) continue;
         if (!(isento && isento(id)) && this.parado(o, agora)) continue;
       }
-      // Quem procura vê quem procura até o raio do rolê; todo o resto vale 5 km.
-      const raioM = (meuRolê && procurando ? meuRolê.raioKm : RAIO_BONECOS_KM) * 1000;
-      // Descarte grosseiro de quem está claramente longe (não vaza nada: só poupa trabalho).
-      if (distanceM(viewer.pos, o.pos) > raioM + MARGEM_DESVIO_M) continue;
-      candidatos.push({ o, procurando, raioM });
+      lista.push({ id, o, procurando, aprox: null });
     }
-    const lista = await Promise.all(
-      candidatos.map(async ({ o, procurando, raioM }) => {
-        const off = await this.desvio(o.uid, dia);
-        const aprox = applyOffset(o.pos.lat, o.pos.lon, off);
-        const d = distanceM(viewer.pos, aprox);
-        if (d > raioM) return null;
-        const item = {
-          sessao: o.sessao,
-          lat: aprox.lat,
-          lon: aprox.lon,
-          rumo: arredRumo(o.pos.rumo),
-          veiculo: o.veiculo ?? "moto",
-          procurando,
-          combina: !!(meuRolê && procurando && combina(meuRolê, o.rolê)),
-        };
-        if (procurando) {
-          item.ritmo = o.rolê.ritmo;
-          item.distancia = o.rolê.distancia;
-          item.parada = o.rolê.parada;
-        }
-        return { d, item };
+    await Promise.all(
+      lista.map(async (x) => {
+        x.aprox = applyOffset(x.o.pos.lat, x.o.pos.lon, await this.desvio(x.o.uid, dia));
       }),
     );
-    return lista
-      .filter(Boolean)
-      .sort((x, y) => x.d - y.d)
-      .slice(0, MAX_BONECOS)
-      .map((x) => x.item);
+    return lista;
+  }
+
+  // Lista para um "espectador" a partir dos alvos já resolvidos: a própria conexão da presença ou um
+  // leitor (tipo oposto de veículo, ou quem ficou invisível), que não está na presença. O
+  // pertencimento compara a posição REAL de quem pergunta com a posição APROXIMADA do alvo: senão,
+  // mexer a própria posição e o raio revelaria a posição real do alvo por busca binária. Pelo mesmo
+  // motivo o corte em 60 e a ordem usam a distância até a posição aproximada.
+  //   viewer: { connId?, uid, pos, rolê? (null = não procura), completo? (default true) }
+  listaDe(viewer, alvos, { oculta = null } = {}) {
+    if (!viewer?.pos) return [];
+    const completo = viewer.completo ?? true;
+    const meuRolê = viewer.rolê ?? null;
+    const escolhidos = [];
+    for (const { id, o, procurando, aprox } of alvos) {
+      if (id === viewer.connId || o.uid === viewer.uid) continue;
+      if (!procurando && !completo) continue; // cliente antigo: só quem procura
+      if (oculta && oculta(o.uid)) continue;
+      // Quem procura vê quem procura até o raio do rolê; todo o resto vale 5 km.
+      const raioM = (meuRolê && procurando ? meuRolê.raioKm : RAIO_BONECOS_KM) * 1000;
+      const d = distanceM(viewer.pos, aprox);
+      if (d > raioM) continue;
+      escolhidos.push({ d, o, procurando, aprox });
+    }
+    escolhidos.sort((x, y) => x.d - y.d);
+    return escolhidos.slice(0, MAX_BONECOS).map(({ o, procurando, aprox }) => {
+      const item = {
+        sessao: o.sessao,
+        lat: aprox.lat,
+        lon: aprox.lon,
+        rumo: arredRumo(o.pos.rumo),
+        veiculo: o.veiculo ?? "moto",
+        procurando,
+        combina: !!(meuRolê && procurando && combina(meuRolê, o.rolê)),
+      };
+      if (procurando) {
+        item.ritmo = o.rolê.ritmo;
+        item.distancia = o.rolê.distancia;
+        item.parada = o.rolê.parada;
+      }
+      return item;
+    });
   }
 
   // Remove quem procura rolê e está sem sinal há mais de 120 s e devolve as conexões removidas.

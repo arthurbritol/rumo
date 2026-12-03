@@ -66,18 +66,19 @@ export function applyOffset(lat, lon, off) {
 
 // "Parado": deslocamento real menor que 30 m nos últimos 5 min. `historico` é a lista de posições
 // reais aceitas, em ordem de tempo ({lat, lon, t}). A âncora é a última posição de 5 min atrás (ou
-// antes); sem ela (menos de 5 min de histórico) nunca esconde. Esconde se nenhuma posição desde a
-// âncora se afastou 30 m ou mais dela (o tremor do GPS fica abaixo disso).
+// antes); sem ela (menos de 5 min de histórico) a âncora é a primeira posição: falta de histórico
+// conta como parado, então quem acabou de abrir o app só aparece depois de se afastar 30 m de onde
+// começou (não aparece em casa). Esconde se nenhuma posição depois da âncora se afastou 30 m ou mais
+// dela (o tremor do GPS fica abaixo disso). Sem nenhuma posição: esconde.
 export const PARADO_MS = 300_000;
 export const PARADO_M = 30;
 export function ocultarParado(historico, agoraMs) {
-  if (!Array.isArray(historico) || historico.length === 0) return false;
+  if (!Array.isArray(historico) || historico.length === 0) return true;
   const corte = agoraMs - PARADO_MS;
-  let ancora = -1;
+  let ancora = 0;
   for (let i = 0; i < historico.length; i++) {
     if (historico[i].t <= corte) ancora = i;
   }
-  if (ancora < 0) return false;
   const a = historico[ancora];
   for (let i = ancora + 1; i < historico.length; i++) {
     if (distanceM(a, historico[i]) >= PARADO_M) return false;

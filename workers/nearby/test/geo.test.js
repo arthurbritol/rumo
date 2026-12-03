@@ -73,10 +73,17 @@ test('ocultarParado: 29 m em 5 min some; 31 m não', () => {
   assert.equal(ocultarParado([{ ...P0, t: T0 }, { ...aNorte(31), t: T0 + 300_000 }], T0 + 300_000), false);
 });
 
-test('ocultarParado: menos de 5 min de histórico nunca esconde', () => {
-  assert.equal(ocultarParado([], T0), false);
-  assert.equal(ocultarParado([{ ...P0, t: T0 }], T0 + 299_000), false);
-  assert.equal(ocultarParado([{ ...P0, t: T0 }, { ...P0, t: T0 + 200_000 }], T0 + 299_999), false);
+// Rodada 1 (decisão do revisor): falta de histórico conta como parado. Antes: "menos de 5 min de
+// histórico nunca esconde" (quem abria o app em casa aparecia em casa por 5 min).
+test('ocultarParado: sem histórico ou com menos de 5 min, só aparece depois de se afastar 30 m da 1ª amostra', () => {
+  assert.equal(ocultarParado([], T0), true);
+  assert.equal(ocultarParado(undefined, T0), true);
+  assert.equal(ocultarParado([{ ...P0, t: T0 }], T0), true);
+  assert.equal(ocultarParado([{ ...P0, t: T0 }, { ...P0, t: T0 + 200_000 }], T0 + 299_999), true);
+  assert.equal(ocultarParado([{ ...P0, t: T0 }, { ...aNorte(29), t: T0 + 10_000 }], T0 + 10_000), true);
+  assert.equal(ocultarParado([{ ...P0, t: T0 }, { ...aNorte(31), t: T0 + 10_000 }], T0 + 10_000), false);
+  // afastou e voltou dentro dos 5 min: ainda há uma amostra a 30 m ou mais da primeira, aparece
+  assert.equal(ocultarParado([{ ...P0, t: T0 }, { ...aNorte(40), t: T0 + 20_000 }, { ...P0, t: T0 + 40_000 }], T0 + 40_000), false);
   assert.equal(ocultarParado([{ ...P0, t: T0 }], T0 + 300_000), true);
 });
 

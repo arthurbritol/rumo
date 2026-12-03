@@ -234,7 +234,8 @@ describe("Celula", () => {
     const stub = novaCelula();
     const a = await conectar(stub, "uid-a");
     await runInDurableObject(stub, (inst) => {
-      inst.presence.neighborsFor = () => Promise.reject(new Error("falha de teste"));
+      // Rodada 1: a Celula monta os alvos uma vez por rodada (presence.alvos) em vez de neighborsFor por conexão.
+      inst.presence.alvos = () => Promise.reject(new Error("falha de teste"));
     });
     a.enviar(ROLE);
     await dormir(300);

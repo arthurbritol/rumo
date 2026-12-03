@@ -62,6 +62,7 @@ const MAX_TENTATIVAS_FECHAR = 20;
 const CELL_RE = /^-?\d+:-?\d+$/;
 const MAX_VISIVEIS = 500; // no máximo 500 pessoas na presença de um quadrado (custo); acima: "cheio"
 const SO_LEITURA = new Set(["posicao", "bloquear", "denunciar"]); // o que o leitor (ro) pode mandar
+const VISIVEL_INTERVALO_MS = 2000; // no máximo 1 `visivel` a cada 2 s por conexão (ficar invisível nunca espera)
 
 // Id aleatório de 16 hex que identifica a conexão dentro de um encontro.
 function novaSessao() {
@@ -78,6 +79,7 @@ export class Celula {
     this.now = () => Date.now(); // trocável nos testes
     this.presence = new Presence({ now: () => this.now(), secret: env.NEARBY_SECRET });
     this.maxVisiveis = MAX_VISIVEIS; // trocável nos testes
+    this.ritmoVis = new Map(); // connId -> ms até poder mandar `visivel` de novo (só memória)
     this.ultimoEnvio = new Map(); // connId -> ms do último envio
     this.pendentes = new Set(); // connIds com lista nova esperando o intervalo
     this.timer = null;
@@ -134,6 +136,10 @@ export class Celula {
   }
 
   async fetch(request) {
+    // Rota interna: só outra Celula chega aqui (o Worker só repassa /ws com Upgrade).
+    if (new URL(request.url).pathname === "/interno/bloqueio" && request.method === "POST") {
+      return this.bloqueioDeFora(request);
+    }
     if (request.headers.get("Upgrade") !== "websocket") {
       return new Response("esperava WebSocket", { status: 426 });
     }
@@ -237,7 +243,17 @@ export class Celula {
 
   async posicao(ws, a, msg) {
     const olha = a.ro || a.invisivel; // leitor ou invisível: a posição só serve para a lista dela
-    if (this.presence.pessoas.has(a.connId)) {
+    const eu = this.presence.pessoas.get(a.connId);
+    if (eu) {
+      const soVisivel = eu.rolê === null || eu.rolê === undefined;
+      // Bonecos desligados: quem está só visível para de publicar (o app entende `indisponivel`).
+      if (soVisivel && !this.bonecosLigados()) return this.erro(ws, "indisponivel");
+      // Voltando depois de mais de 120 s sem sinal: o limite de 500 vale de novo (ela não contava).
+      if (soVisivel && eu.visto < this.now() - SEM_SINAL_MS && this.presence.contarAtivos() >= this.maxVisiveis) {
+        this.presence.leave(a.connId);
+        this.guardar(ws, a);
+        return this.erro(ws, "cheio");
+      }
       try {
         // Posição antes do piso de 10 s é ignorada em silêncio (sem guardar nem notificar).
         if (!this.presence.update(a.connId, msg)) return;
@@ -284,12 +300,21 @@ export class Celula {
   // pessoa da presença na hora (para a busca de rolê e cancela a proposta aberta dela) e a conexão
   // continua vendo os outros a partir da última posição. Num encontro em andamento ela continua
   // vista pelos participantes (a posição do encontro segue pela conexão) até ele acabar.
+  // No máximo 1 `visivel` a cada 2 s por conexão (acima disso: `espera`, nada muda), exceto a
+  // passagem de visível para invisível, que nunca espera. Repetir o estado atual não empurra lista.
   async visivel(ws, a, msg) {
+    const eu = this.presence.pessoas.get(a.connId);
+    const agora = this.now();
+    if (msg.v || !eu) {
+      const ate = this.ritmoVis.get(a.connId) ?? 0;
+      if (agora < ate) return this.erro(ws, "espera", { restanteMs: ate - agora });
+    }
+    this.ritmoVis.set(a.connId, agora + VISIVEL_INTERVALO_MS);
     if (msg.v) {
+      if (eu?.vis && !a.invisivel) return; // já visível: nada muda
       if (!this.bonecosLigados()) return this.erro(ws, "indisponivel");
-      if (!this.presence.pessoas.has(a.connId) && this.presence.contarAtivos() >= this.maxVisiveis) {
-        return this.erro(ws, "cheio");
-      }
+      if (!eu && this.presence.contarAtivos() >= this.maxVisiveis) return this.erro(ws, "cheio");
+      // Saindo do invisível: registro novo, com id de sessão novo (decisão: quem viu antes não liga as duas).
       this.presence.visivel(a.connId, a.uid, a.veic);
       a.invisivel = false;
       a.leitura = null;
@@ -297,7 +322,15 @@ export class Celula {
       this.mudou();
       return;
     }
-    const eu = this.presence.pessoas.get(a.connId);
+    if (!eu) {
+      if (a.invisivel) return; // já invisível: nada muda
+      // Nunca esteve visível nesta conexão: só passa a olhar (a lista dela, ninguém mais muda).
+      a.invisivel = true;
+      this.guardar(ws, a);
+      this.pendentes.add(a.connId);
+      this.despachar();
+      return;
+    }
     this.presence.leave(a.connId);
     a.invisivel = true;
     if (eu?.pos) {
@@ -569,6 +602,7 @@ export class Celula {
     this.bloq.delete(a.connId);
     this.susp.delete(a.connId);
     this.ritmoSeg.delete(a.connId);
+    this.ritmoVis.delete(a.connId);
     this.enviadosAmigo.delete(a.connId);
     this.reindexarBloqueios();
     this.mudou();
@@ -589,6 +623,7 @@ export class Celula {
       this.bloq.delete(a.connId);
       this.susp.delete(a.connId);
     this.ritmoSeg.delete(a.connId);
+    this.ritmoVis.delete(a.connId);
     this.enviadosAmigo.delete(a.connId);
     this.reindexarBloqueios();
     }
@@ -628,54 +663,18 @@ export class Celula {
     this.despachar();
   }
 
+  // Uma passada pelos sockets por rodada (mapa connId -> socket) e, para as listas de vizinhos, os
+  // alvos resolvidos UMA vez (posição desviada, sumido por parado) e reaproveitados por quem olha.
   despachar() {
     const agora = this.now();
-    // encontro -> uids de quem está nele, montado uma vez por rodada de envio
-    const uidsPorEnc = new Map();
-    const emEncontro = new Set(); // conexões num encontro: não somem do mapa por estarem paradas
-    if (this.pendentes.size > 0) {
-      for (const ws of this.ctx.getWebSockets()) {
-        const o = ws.deserializeAttachment();
-        if (o?.encId) {
-          uidsPorEnc.set(o.encId, [...(uidsPorEnc.get(o.encId) ?? []), o.uid]);
-          emEncontro.add(o.connId);
-        }
-      }
-    }
-    const opts = { isento: (id) => emEncontro.has(id), ligado: this.bonecosLigados() };
+    const prontos = [];
     let espera = null;
     for (const connId of [...this.pendentes]) {
       const falta = (this.ultimoEnvio.get(connId) ?? -Infinity) + INTERVALO_MIN_ENVIO_MS - agora;
       if (falta <= 0) {
         this.pendentes.delete(connId);
         this.ultimoEnvio.set(connId, agora);
-        const ws = this.socketDe(connId);
-        if (!ws) continue;
-        const a = ws.deserializeAttachment();
-        let pedido = null;
-        if (a.presence) {
-          pedido = this.presence.neighborsFor(connId, (uid) => this.oculto(connId, uid), opts);
-          this.enviarSeMudou(ws, connId, "propostas", { t: "propostas", lista: this.propostasPara(connId, a, uidsPorEnc) });
-        } else if (a.ro || a.invisivel) {
-          // Quem só olha: leitor do tipo oposto (sem anel) ou invisível. Suspenso e leitor com os
-          // bonecos desligados não recebem ninguém.
-          const nada = this.susp.get(connId)?.suspenso || (a.ro && !opts.ligado);
-          pedido = nada
-            ? Promise.resolve([])
-            : this.presence.listaPara(
-                { connId, uid: a.uid, pos: a.leitura, rolê: null, completo: true },
-                { ...opts, oculta: (uid) => this.oculto(connId, uid) },
-              );
-        }
-        if (pedido) {
-          Promise.resolve(pedido)
-            .then((lista) => {
-              const w = this.socketDe(connId);
-              if (w) this.enviar(w, lista);
-            })
-            .catch((e) => console.error("falha ao montar a lista de vizinhos", e));
-        }
-        this.enviarEncontro(ws, a);
+        prontos.push(connId);
       } else if (espera === null || falta < espera) {
         espera = falta;
       }
@@ -685,6 +684,63 @@ export class Celula {
         this.timer = null;
         this.despachar();
       }, espera);
+    }
+    if (prontos.length === 0) return;
+
+    const socks = new Map(); // connId -> { ws, a }
+    const uidsPorEnc = new Map(); // encontro -> uids de quem está nele
+    const emEncontro = new Set(); // conexões num encontro: não somem do mapa por estarem paradas
+    for (const ws of this.ctx.getWebSockets()) {
+      const o = ws.deserializeAttachment();
+      if (!o) continue;
+      socks.set(o.connId, { ws, a: o });
+      if (o.encId) {
+        uidsPorEnc.set(o.encId, [...(uidsPorEnc.get(o.encId) ?? []), o.uid]);
+        emEncontro.add(o.connId);
+      }
+    }
+    const opts = { isento: (id) => emEncontro.has(id), ligado: this.bonecosLigados() };
+    const olham = [];
+    for (const connId of prontos) {
+      const s = socks.get(connId);
+      if (!s) continue;
+      const { ws, a } = s;
+      if (a.presence) {
+        olham.push(connId);
+        this.enviarSeMudou(ws, connId, "propostas", { t: "propostas", lista: this.propostasPara(connId, a, uidsPorEnc) });
+      } else if (a.ro || a.invisivel) {
+        olham.push(connId);
+      }
+      this.enviarEncontro(ws, a);
+    }
+    if (olham.length > 0) {
+      this.montarListas(olham, opts).catch((e) => console.error("falha ao montar a lista de vizinhos", e));
+    }
+  }
+
+  // Monta e envia as listas de `olham` a partir de um único conjunto de alvos.
+  async montarListas(olham, opts) {
+    const alvos = await this.presence.alvos(opts);
+    const socks = new Map();
+    for (const ws of this.ctx.getWebSockets()) {
+      const o = ws.deserializeAttachment();
+      if (o) socks.set(o.connId, { ws, a: o });
+    }
+    for (const connId of olham) {
+      const s = socks.get(connId);
+      if (!s) continue;
+      const eu = this.presence.pessoas.get(connId);
+      let viewer = null;
+      if (eu) {
+        viewer = { connId, uid: eu.uid, pos: eu.pos, rolê: eu.rolê, completo: eu.vis };
+      } else if (s.a.ro || s.a.invisivel) {
+        // Quem só olha: leitor do tipo oposto (sem anel) ou invisível. Suspenso e leitor com os
+        // bonecos desligados não recebem ninguém.
+        const nada = this.susp.get(connId)?.suspenso || (s.a.ro && !opts.ligado);
+        viewer = nada ? null : { connId, uid: s.a.uid, pos: s.a.leitura, rolê: null, completo: true };
+      }
+      const lista = viewer ? this.presence.listaDe(viewer, alvos, { oculta: (uid) => this.oculto(connId, uid) }) : [];
+      this.enviar(s.ws, lista);
     }
   }
 
@@ -1084,6 +1140,8 @@ export class Celula {
     this.aplicarBloqueio(a.uid, alvo.uid);
     await this.expulsarDoMesmoEncontro(a.uid, alvo.uid);
     this.mudou(true);
+    // Moto e carro se veem pelo leitor do tipo oposto: o bloqueio vale lá na hora também.
+    await this.avisarTipoOposto(a, alvo.uid);
     let simetrico = false;
     try {
       const r = await this.chamarConta(alvo.uid, `/bloquear?uid=${eu}&sentido=bloqueadoPor`, "POST", PRAZO_CONTA_MS);
@@ -1093,6 +1151,47 @@ export class Celula {
     }
     if (!simetrico) this.enfileirarReparo(a.uid, alvo.uid); // o alarme regrava; o bloqueio já vale
     this.ok(ws, "bloqueio");
+  }
+
+  // Uma chamada interna à Celula do outro tipo de veículo no mesmo quadrado (nome que o Worker usa:
+  // moto = quadrado puro, carro = "c|quadrado"). Falha só é registrada: lá o bloqueio chega na
+  // releitura de 5 min da Conta.
+  async avisarTipoOposto(a, uidAlvo) {
+    const ns = this.env.CELULA;
+    if (!ns || !a.cell) return;
+    const nome = a.veic === "carro" ? a.cell : `c|${a.cell}`;
+    let timer;
+    try {
+      const chamada = ns.get(ns.idFromName(nome)).fetch("https://celula/interno/bloqueio", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ de: a.uid, para: uidAlvo }),
+      });
+      chamada.catch(() => {});
+      const limite = new Promise((_, rej) => {
+        timer = setTimeout(() => rej(new Error("prazo")), PRAZO_CONTA_MS);
+      });
+      await Promise.race([chamada, limite]);
+    } catch (e) {
+      console.error("falha ao avisar a Celula do outro tipo", e?.message);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // Bloqueio feito na Celula do outro tipo: vale já nas conexões daqui, nos dois sentidos.
+  async bloqueioDeFora(request) {
+    let corpo;
+    try {
+      corpo = await request.json();
+    } catch {
+      return new Response("corpo inválido", { status: 400 });
+    }
+    const uidOk = (u) => typeof u === "string" && u.length > 0 && u.length <= 128;
+    if (!uidOk(corpo?.de) || !uidOk(corpo?.para)) return new Response("corpo inválido", { status: 400 });
+    this.aplicarBloqueio(corpo.de, corpo.para);
+    this.mudou(true);
+    return new Response("ok", { status: 200 });
   }
 
   aplicarBloqueio(uidA, uidB) {
@@ -1244,7 +1343,7 @@ export class Celula {
     const aberto = () => this.ctx.getWebSockets().find((ws) => {
       if (ws.readyState !== undefined && ws.readyState !== 1) return false;
       const o = ws.deserializeAttachment();
-      return o?.uid === uid && !this.susp.get(o.connId)?.suspenso;
+      return o?.uid === uid && !o.ro && !this.susp.get(o.connId)?.suspenso; // nunca pelo leitor do tipo oposto
     });
     const ws = aberto();
     if (!ws) return;

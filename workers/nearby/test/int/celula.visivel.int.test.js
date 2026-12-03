@@ -20,8 +20,8 @@ function quadrado() {
   };
 }
 
-async function conectar(stub, uid, { veic = "m", ro = false } = {}) {
-  const headers = { Upgrade: "websocket", "x-rumo-uid": uid, "x-rumo-cell": CELL, "x-rumo-veic": veic };
+async function conectar(stub, uid, { veic = "m", ro = false, cell = CELL } = {}) {
+  const headers = { Upgrade: "websocket", "x-rumo-uid": uid, "x-rumo-cell": cell, "x-rumo-veic": veic };
   if (ro) headers["x-rumo-ro"] = "1";
   const resp = await stub.fetch("https://celula/ws", { headers });
   expect(resp.status).toBe(101);
@@ -53,14 +53,32 @@ const semUid = (...cs) => {
     expect(todo.toLowerCase()).not.toContain('"uid"');
   }
 };
-// Pessoa visível (app novo) numa posição.
+const presencas = (stub) => runInDurableObject(stub, (inst) => inst.presence.pessoas.size);
+// Adianta o relógio da Celula (o piso de 10 s entre posições vale de verdade aqui).
+const avancar = (stub, ms) => runInDurableObject(stub, (inst) => {
+  const antes = inst.now;
+  inst.now = () => antes() + ms;
+});
+// Espera a Celula registrar a posição de `uid` na presença.
+async function esperarPosicao(stub, uid) {
+  for (let i = 0; i < 80; i++) {
+    const tem = await runInDurableObject(stub, (inst) => [...inst.presence.pessoas.values()].some((p) => p.uid === uid && p.pos));
+    if (tem) return;
+    await dormir(25);
+  }
+  throw new Error(`sem posição de ${uid}`);
+}
+// Pessoa visível (app novo). Rodada 1: só aparece depois de se afastar 30 m da primeira posição,
+// então chega andando 44 m (em 11 s do relógio da Celula) até a posição final.
 async function boneco(stub, uid, dLat = 0, opts = {}) {
   const c = await conectar(stub, uid, opts);
   c.enviar({ t: "visivel", v: true });
+  c.enviar(posMsg(BASE.lat + dLat - 0.0004, BASE.lon));
+  await esperarPosicao(stub, uid);
+  await avancar(stub, 11_000);
   c.enviar(posMsg(BASE.lat + dLat, BASE.lon));
   return c;
 }
-const presencas = (stub) => runInDurableObject(stub, (inst) => inst.presence.pessoas.size);
 
 describe("bonecos por perto na Celula", { timeout: 30000 }, () => {
   it("moto e carro se veem pelo leitor do tipo oposto (ro), sem anel e sem uid; o leitor não é presença", async () => {
@@ -106,10 +124,7 @@ describe("bonecos por perto na Celula", { timeout: 30000 }, () => {
     expect(await presencas(q.moto)).toBe(1);
 
     // Posição depois de invisível não publica (vira só a posição de quem olha).
-    await runInDurableObject(q.moto, (inst) => {
-      const t = Date.now();
-      inst.now = () => t + 15_000;
-    });
+    await avancar(q.moto, 15_000);
     b.enviar(posMsg(BASE.lat + 0.0012, BASE.lon));
     await dormir(2500);
     expect(lista(a)).toEqual([]);
@@ -145,6 +160,7 @@ describe("bonecos por perto na Celula", { timeout: 30000 }, () => {
     a.enviar(ROLE);
     await dormir(200);
     a.enviar({ t: "proposta", lat: BASE.lat, lon: BASE.lon, vagas: 3 });
+    // (ficar invisível nunca espera o intervalo de 2 s do `visivel`)
     expect(await esperar(() => a.recebidas.some((m) => m.t === "encontro"))).toBe(true);
     a.enviar({ t: "visivel", v: false });
     expect(await esperar(() => a.recebidas.some((m) => m.t === "fim" && m.motivo === "cancelado"))).toBe(true);
@@ -249,5 +265,169 @@ describe("bonecos por perto na Celula", { timeout: 30000 }, () => {
     antigo.enviar({ t: "parar" });
     expect(await esperar(() => lista(antigo)?.length === 0)).toBe(true);
     semUid(antigo, r);
+  });
+
+  // --- Rodada 1 ---
+
+  it("recém-chegado parado não aparece até se afastar 30 m da primeira posição", async () => {
+    const q = quadrado();
+    const a = await boneco(q.moto, unico("uid-ana"));
+    const uB = unico("uid-bia");
+    const b = await conectar(q.moto, uB);
+    b.enviar({ t: "visivel", v: true });
+    b.enviar(posMsg(BASE.lat + 0.001, BASE.lon));
+    await esperarPosicao(q.moto, uB);
+    await dormir(2300);
+    expect(lista(a) ?? []).toEqual([]);
+    await avancar(q.moto, 11_000);
+    b.enviar(posMsg(BASE.lat + 0.0014, BASE.lon)); // 44 m da primeira
+    expect(await esperar(() => lista(a)?.length === 1)).toBe(true);
+    semUid(a, b);
+  });
+
+  it("bloqueio feito pelo leitor vale na hora também na Celula do outro tipo (moto <-> carro)", async () => {
+    // Nomes de produção: moto = quadrado puro, carro = "c|quadrado" (a Celula acha a outra por eles).
+    const cell = `-${3 + (contador % 5)}:-${50 + (contador % 7)}`;
+    const moto = env.CELULA.get(env.CELULA.idFromName(cell));
+    const carro = env.CELULA.get(env.CELULA.idFromName(`c|${cell}`));
+    const uM = unico("uid-moto"), uC = unico("uid-carro");
+    const m = await boneco(moto, uM, 0, { veic: "m", cell });
+    const c = await boneco(carro, uC, 0.001, { veic: "c", cell });
+    const mLe = await conectar(carro, uM, { veic: "c", ro: true, cell });
+    const cLe = await conectar(moto, uC, { veic: "m", ro: true, cell });
+    mLe.enviar(posMsg(BASE.lat, BASE.lon));
+    cLe.enviar(posMsg(BASE.lat + 0.001, BASE.lon));
+    expect(await esperar(() => lista(mLe)?.length === 1 && lista(cLe)?.length === 1)).toBe(true);
+    mLe.enviar({ t: "bloquear", sessao: lista(mLe)[0].sessao });
+    expect(await esperar(() => ok(mLe, "bloqueio"))).toBe(true);
+    // Some dos dois mapas sem esperar a releitura de 5 min da Conta.
+    expect(await esperar(() => lista(mLe)?.length === 0 && lista(cLe)?.length === 0, 2000)).toBe(true);
+    semUid(m, c, mLe, cLe);
+  });
+
+  it("visivel repetido não empurra lista; mais de 1 por 2 s dá espera sem mudar; ficar invisível nunca espera", async () => {
+    const q = quadrado();
+    const a = await boneco(q.moto, unico("uid-ana"));
+    const b = await boneco(q.moto, unico("uid-bia"), 0.001);
+    expect(await esperar(() => lista(a)?.length === 1 && lista(b)?.length === 1)).toBe(true);
+    await dormir(2300);
+    const antes = listas(b).length;
+    a.enviar({ t: "visivel", v: true }); // nada muda
+    await dormir(2500);
+    expect(listas(b).length).toBe(antes);
+    expect(a.recebidas.some((m) => m.t === "erro")).toBe(false);
+    // visível -> invisível logo depois de outro `visivel`: nunca espera
+    a.enviar({ t: "visivel", v: false });
+    expect(await esperar(() => lista(b)?.length === 0, 1500)).toBe(true);
+    // invisível -> visível em menos de 2 s: espera, e continua invisível
+    a.enviar({ t: "visivel", v: true });
+    expect(await esperar(() => erro(a, "espera"))).toBe(true);
+    expect(await presencas(q.moto)).toBe(1);
+  });
+
+  it("cada rodada de envio monta os alvos uma vez só para todos que olham", async () => {
+    const q = quadrado();
+    const cs = [];
+    for (let i = 0; i < 3; i++) cs.push(await boneco(q.moto, unico(`uid-p${i}`), 0.001 * i));
+    expect(await esperar(() => cs.every((c) => lista(c)?.length === 2))).toBe(true);
+    await dormir(2300);
+    const antes = cs.map((c) => listas(c).length);
+    await runInDurableObject(q.moto, (inst) => {
+      inst.contaAlvos = 0;
+      const original = inst.presence.alvos.bind(inst.presence);
+      inst.presence.alvos = (...x) => {
+        inst.contaAlvos++;
+        return original(...x);
+      };
+      inst.mudou(true);
+    });
+    expect(await esperar(() => cs.every((c, i) => listas(c).length > antes[i]))).toBe(true);
+    expect(await runInDurableObject(q.moto, (inst) => inst.contaAlvos)).toBe(1);
+  });
+
+  it("amigo_confirmado nunca é entregue pelo leitor ro", async () => {
+    const q = quadrado();
+    const u = unico("uid-le");
+    await conectar(q.moto, u, { ro: true });
+    const caminhos = await runInDurableObject(q.moto, async (inst) => {
+      const lista = [];
+      const original = inst.chamarConta.bind(inst);
+      inst.chamarConta = (uid, caminho, ...resto) => {
+        lista.push(caminho);
+        return original(uid, caminho, ...resto);
+      };
+      await inst.entregarAmigosAgora(u);
+      return lista;
+    });
+    expect(caminhos.some((c) => c.startsWith("/amigos-confirmados"))).toBe(false);
+  });
+
+  it("voltar depois de mais de 120 s sem sinal respeita o limite de 500", async () => {
+    const q = quadrado();
+    const a = await boneco(q.moto, unico("uid-ana"));
+    await dormir(200);
+    await runInDurableObject(q.moto, (inst) => {
+      const agora = inst.now();
+      for (const p of inst.presence.pessoas.values()) p.visto = agora - 121_000;
+      for (let i = 0; i < 500; i++) {
+        inst.presence.pessoas.set(`falso-${i}`, {
+          uid: `falso-${i}`, sessao: `f${i}`, rolê: null, vis: true, veiculo: "moto",
+          pos: { lat: -21.5, lon: -41.5, rumo: null }, posEm: agora, visto: agora, hist: [],
+        });
+      }
+    });
+    await avancar(q.moto, 11_000);
+    a.enviar(posMsg(BASE.lat + 0.0001, BASE.lon));
+    expect(await esperar(() => erro(a, "cheio"))).toBe(true);
+    expect(await presencas(q.moto)).toBe(500);
+  });
+
+  it("bonecos desligados: posicao de quem está só visível responde indisponivel; quem procura segue", async () => {
+    const q = quadrado();
+    const a = await boneco(q.moto, unico("uid-ana"));
+    const r = await boneco(q.moto, unico("uid-rui"), 0.001);
+    r.enviar(ROLE);
+    await dormir(200);
+    await runInDurableObject(q.moto, (inst) => { inst.env = { ...inst.env, BONECOS_LIGADO: "0" }; });
+    await avancar(q.moto, 11_000);
+    a.enviar(posMsg(BASE.lat + 0.0001, BASE.lon));
+    r.enviar(posMsg(BASE.lat + 0.0011, BASE.lon));
+    expect(await esperar(() => erro(a, "indisponivel"))).toBe(true);
+    await dormir(300);
+    expect(erro(r, "indisponivel")).toBe(false);
+  });
+
+  it("pior caso do anexo do socket (uid de 128, lim, ultima, leitura, encontro, histórico cheio) fica abaixo de 2 KB", async () => {
+    const q = quadrado();
+    const uid = "u".repeat(128);
+    const c = await conectar(q.moto, uid);
+    c.enviar({ t: "visivel", v: true });
+    c.enviar({ ...ROLE, raioKm: 12.345678901234 });
+    await dormir(200);
+    const r = await runInDurableObject(q.moto, (inst) => {
+      const ws = inst.ctx.getWebSockets()[0];
+      const a = ws.deserializeAttachment();
+      let t = inst.now();
+      for (let k = 0; k < 40; k++) {
+        t += 10_000;
+        inst.now = () => t;
+        inst.presence.update(a.connId, { lat: -20.123456789012345 - k * 1.234567e-4, lon: -40.98765432109876, rumo: 123.45678901234, vel: 40.1234567 });
+      }
+      Object.assign(a, {
+        exp: 1999999999,
+        cell: "-21:-41",
+        enc: "0123456789abcdef",
+        encSessao: "0123456789abcdef",
+        encId: "fedcba9876543210",
+        lim: { propostaAte: t + 4999.123456, entrarAte: t + 1999.123456, recusaAte: t + 299999.123456, recusaCodigo: "ja_tem_proposta" },
+        visto: t,
+        ultima: { lat: -20.123456789012345, lon: -40.98765432109876, t },
+        leitura: { lat: -20.123456789012345, lon: -40.98765432109876 },
+      });
+      inst.guardar(ws, a); // serializeAttachment recusa acima de 2 KB
+      return JSON.stringify(ws.deserializeAttachment()).length;
+    });
+    console.log(`anexo no pior caso: ${r} bytes (JSON)`);
+    expect(r).toBeLessThan(2048);
   });
 });

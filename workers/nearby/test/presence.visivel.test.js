@@ -21,6 +21,13 @@ function criar() {
 async function aproximada(uid, real) {
   return applyOffset(real.lat, real.lon, await fuzzOffset(uid, DIA, SECRET));
 }
+// Rodada 1: quem está só visível só aparece depois de se afastar 30 m da primeira posição.
+// `chegar` faz cada conexão andar 40 m (em 5 s) até a posição real dada.
+function chegar(p, relogio, pares) {
+  for (const [id, real] of pares) p.update(id, pos({ lat: real.lat - 40 / 111320, lon: real.lon }));
+  relogio.t += 5_000;
+  for (const [id, real, extra] of pares) p.update(id, pos(real, extra));
+}
 
 test("visivel cria registro sem rolê (rolê = null), com sessão de 16 hex", () => {
   const { p } = criar();
@@ -47,14 +54,12 @@ test("quem procura e está visível é o mesmo registro e a mesma sessão; parar
 });
 
 test("lista de bonecos: veiculo, procurando e sem uid; visível-só sem campos de rolê", async () => {
-  const { p } = criar();
+  const { p, relogio } = criar();
   p.visivel("eu", "uid-secreto-eu", "carro");
   p.visivel("v", "uid-secreto-visivel", "moto");
   p.visivel("r", "uid-secreto-roleiro", "moto");
   p.join("r", "uid-secreto-roleiro", ROLE, "moto");
-  p.update("eu", pos(BASE));
-  p.update("v", pos(norte(1)));
-  p.update("r", pos(norte(2)));
+  chegar(p, relogio, [["eu", BASE], ["v", norte(1)], ["r", norte(2)]]);
   const lista = await p.neighborsFor("eu");
   assert.equal(lista.length, 2);
   const json = JSON.stringify(lista);
@@ -73,20 +78,18 @@ test("lista de bonecos: veiculo, procurando e sem uid; visível-só sem campos d
 });
 
 test("visível-só é ignorado na busca por par: combina sempre false nos dois sentidos", async () => {
-  const { p } = criar();
+  const { p, relogio } = criar();
   p.join("r", "uid-r", ROLE);
   p.visivel("r", "uid-r", "moto");
   p.join("r2", "uid-r2", ROLE);
   p.visivel("r2", "uid-r2", "moto");
   p.visivel("v", "uid-v", "moto");
-  p.update("r", pos(BASE));
-  p.update("r2", pos(norte(1)));
-  p.update("v", pos(norte(2)));
+  chegar(p, relogio, [["r", BASE], ["r2", norte(1)], ["v", norte(2)]]);
   const deR = await p.neighborsFor("r");
   assert.equal(deR.find((x) => x.procurando).combina, true);
   assert.equal(deR.find((x) => !x.procurando).combina, false);
   const deV = await p.neighborsFor("v");
-  assert.ok(deV.every((x) => x.combina === false));
+  assert.ok(deV.length === 2 && deV.every((x) => x.combina === false));
 });
 
 test("expiração ignora visível-só: expire() só devolve quem procura", async () => {
@@ -104,21 +107,19 @@ test("visível-só sem sinal há mais de 120 s não aparece na lista dos outros"
   const { p, relogio } = criar();
   p.visivel("eu", "uid-eu", "moto");
   p.visivel("v", "uid-v", "moto");
-  p.update("eu", pos(BASE));
-  p.update("v", pos(norte(1)));
+  chegar(p, relogio, [["eu", BASE], ["v", norte(1)]]);
+  assert.equal((await p.neighborsFor("eu")).length, 1);
   relogio.t += 121_000;
   p.update("eu", pos(BASE));
   assert.deepEqual(await p.neighborsFor("eu"), []);
 });
 
 test("cliente antigo (só procurar) não vê visível-só; vê quem procura como antes", async () => {
-  const { p } = criar();
+  const { p, relogio } = criar();
   p.join("antigo", "uid-antigo", ROLE);
   p.visivel("v", "uid-v", "moto");
   p.join("r", "uid-r", ROLE);
-  p.update("antigo", pos(BASE));
-  p.update("v", pos(norte(1)));
-  p.update("r", pos(norte(2)));
+  chegar(p, relogio, [["antigo", BASE], ["v", norte(1)], ["r", norte(2)]]);
   const lista = await p.neighborsFor("antigo");
   assert.equal(lista.length, 1);
   assert.equal(lista[0].procurando, true);
@@ -137,11 +138,10 @@ test("raio de 5 km pela posição DESVIADA: 4,95 km real mas além de 5 km desvi
   }
   assert.ok(fora && dentro);
   for (const [uid, esperado] of [[fora, 0], [dentro, 1]]) {
-    const { p } = criar();
+    const { p, relogio } = criar();
     p.visivel("eu", "uid-eu", "moto");
     p.visivel("alvo", uid, "moto");
-    p.update("eu", pos(BASE));
-    p.update("alvo", pos(real));
+    chegar(p, relogio, [["eu", BASE], ["alvo", real]]);
     assert.equal((await p.neighborsFor("eu")).length, esperado, uid);
   }
   // E o contrário: 5,05 km real mas dentro de 5 km desviado entra.
@@ -152,36 +152,34 @@ test("raio de 5 km pela posição DESVIADA: 4,95 km real mas além de 5 km desvi
     if (distanceM(BASE, await aproximada(uid, longe)) < 4995) entra = uid;
   }
   assert.ok(entra);
-  const { p } = criar();
+  const { p, relogio } = criar();
   p.visivel("eu", "uid-eu", "moto");
   p.visivel("alvo", entra, "moto");
-  p.update("eu", pos(BASE));
-  p.update("alvo", pos(longe));
+  chegar(p, relogio, [["eu", BASE], ["alvo", longe]]);
   assert.equal((await p.neighborsFor("eu")).length, 1);
 });
 
 test("quem procura com raio maior vê procurando até o raio dele, mas visível-só só até 5 km", async () => {
-  const { p } = criar();
+  const { p, relogio } = criar();
   p.visivel("eu", "uid-eu", "moto");
   p.join("eu", "uid-eu", { ...ROLE, raioKm: 15 });
   p.join("r10", "uid-r10", ROLE);
   p.visivel("v10", "uid-v10", "moto");
-  p.update("eu", pos(BASE));
-  p.update("r10", pos(norte(10)));
-  p.update("v10", pos(norte(10.2)));
+  chegar(p, relogio, [["eu", BASE], ["r10", norte(10)], ["v10", norte(10.2)]]);
   const lista = await p.neighborsFor("eu");
   assert.equal(lista.length, 1);
   assert.equal(lista[0].procurando, true);
 });
 
 test("corte em 60, os mais próximos pela posição desviada, em ordem crescente", async () => {
-  const { p } = criar();
+  const { p, relogio } = criar();
   p.visivel("eu", "uid-eu", "moto");
-  p.update("eu", pos(BASE));
+  const pares = [["eu", BASE]];
   for (let i = 0; i < 70; i++) {
     p.visivel(`c${i}`, `uid-c${i}`, i % 2 ? "moto" : "carro");
-    p.update(`c${i}`, pos(norte(0.06 * (i + 1)))); // 60 m a 4,2 km
+    pares.push([`c${i}`, norte(0.06 * (i + 1))]); // 60 m a 4,2 km
   }
+  chegar(p, relogio, pares);
   const lista = await p.neighborsFor("eu");
   assert.equal(lista.length, 60);
   const dist = lista.map((x) => distanceM(BASE, x));
@@ -194,19 +192,40 @@ test("corte em 60, os mais próximos pela posição desviada, em ordem crescente
 });
 
 test("rumo vai arredondado a 10°", async () => {
-  const { p } = criar();
+  const { p, relogio } = criar();
   p.visivel("eu", "uid-eu", "moto");
-  p.update("eu", pos(BASE));
   const casos = [[94, 90], [356, 0], [5, 10], [null, null]];
+  const pares = [["eu", BASE]];
   for (const [i, [rumo]] of casos.entries()) {
     p.visivel(`x${i}`, `uid-x${i}`, "moto");
-    p.update(`x${i}`, pos(norte(0.5 * (i + 1)), { rumo }));
+    pares.push([`x${i}`, norte(0.5 * (i + 1)), { rumo }]);
   }
+  chegar(p, relogio, pares);
   const lista = await p.neighborsFor("eu");
   const porSessao = new Map(lista.map((x) => [x.sessao, x.rumo]));
   for (const [i, [, esperado]] of casos.entries()) {
     assert.equal(porSessao.get(p.pessoas.get(`x${i}`).sessao), esperado);
   }
+});
+
+test("recém-chegado parado não aparece até se afastar 30 m; quem procura aparece na hora", async () => {
+  const { p, relogio } = criar();
+  p.visivel("eu", "uid-eu", "moto");
+  p.visivel("v", "uid-v", "moto");
+  p.join("r", "uid-r", ROLE);
+  p.visivel("r", "uid-r", "moto");
+  p.update("eu", pos(BASE));
+  p.update("v", pos(norte(1)));
+  p.update("r", pos(norte(2)));
+  let lista = await p.neighborsFor("eu");
+  assert.deepEqual(lista.map((x) => x.sessao), [p.pessoas.get("r").sessao]);
+  relogio.t += 10_000;
+  p.update("v", pos(norte(1.02))); // 20 m: ainda não
+  assert.equal((await p.neighborsFor("eu")).length, 1);
+  relogio.t += 10_000;
+  p.update("v", pos(norte(1.035))); // 35 m da primeira: aparece
+  lista = await p.neighborsFor("eu");
+  assert.equal(lista.length, 2);
 });
 
 test("parado 5 min (< 30 m) some dos outros; quem procura ou está em encontro (isento) não some", async () => {
@@ -216,14 +235,16 @@ test("parado 5 min (< 30 m) some dos outros; quem procura ou está em encontro (
   p.join("r", "uid-r", ROLE);
   p.visivel("r", "uid-r", "moto");
   p.visivel("e", "uid-e", "moto");
-  for (let k = 0; k <= 10; k++) {
-    // 11 posições em 5 min, tremendo menos de 20 m
+  // chegam andando e depois ficam 5 min tremendo menos de 20 m
+  chegar(p, relogio, [["eu", BASE], ["v", norte(2)], ["r", norte(2.2)], ["e", norte(2.4)]]);
+  assert.equal((await p.neighborsFor("eu")).length, 3);
+  for (let k = 1; k <= 11; k++) {
+    relogio.t += 30_000;
     const tremor = (k % 3) * 0.008;
     p.update("eu", pos(norte(0.5 * k)));
     p.update("v", pos(norte(2 + tremor)));
     p.update("r", pos(norte(2.2 + tremor)));
     p.update("e", pos(norte(2.4 + tremor)));
-    if (k < 10) relogio.t += 30_000;
   }
   const lista = await p.neighborsFor("eu", null, { isento: (id) => id === "e" });
   const sessoes = new Set(lista.map((x) => x.sessao));
@@ -238,13 +259,11 @@ test("parado 5 min (< 30 m) some dos outros; quem procura ou está em encontro (
 });
 
 test("leitor do tipo oposto: listaPara sem registro na presença, sem anel e sem a própria pessoa", async () => {
-  const { p } = criar();
+  const { p, relogio } = criar();
   p.join("r", "uid-r", ROLE, "carro"); // o veículo é o da Celula, fixo desde a entrada
   p.visivel("v", "uid-v", "carro");
   p.visivel("eu-aqui", "uid-leitor", "carro"); // a mesma pessoa publicando aqui não vira boneco para ela
-  p.update("r", pos(norte(1)));
-  p.update("v", pos(norte(2)));
-  p.update("eu-aqui", pos(norte(0.1)));
+  chegar(p, relogio, [["r", norte(1)], ["v", norte(2)], ["eu-aqui", norte(0.1)]]);
   const lista = await p.listaPara({ uid: "uid-leitor", pos: BASE });
   assert.equal(lista.length, 2);
   assert.ok(lista.every((x) => x.combina === false && x.veiculo === "carro"));
@@ -253,11 +272,10 @@ test("leitor do tipo oposto: listaPara sem registro na presença, sem anel e sem
 });
 
 test("bloqueio (oculta) vale para bonecos e para o leitor", async () => {
-  const { p } = criar();
+  const { p, relogio } = criar();
   p.visivel("eu", "uid-eu", "moto");
   p.visivel("v", "uid-bloqueado", "moto");
-  p.update("eu", pos(BASE));
-  p.update("v", pos(norte(1)));
+  chegar(p, relogio, [["eu", BASE], ["v", norte(1)]]);
   const oculta = (uid) => uid === "uid-bloqueado";
   assert.deepEqual(await p.neighborsFor("eu", oculta), []);
   const doLeitor = await p.listaPara({ uid: "x", pos: BASE }, { oculta });
@@ -265,14 +283,13 @@ test("bloqueio (oculta) vale para bonecos e para o leitor", async () => {
 });
 
 test("desligado (BONECOS_LIGADO): visível-só não aparece; quem procura continua", async () => {
-  const { p } = criar();
+  const { p, relogio } = criar();
   p.join("eu", "uid-eu", ROLE);
   p.visivel("eu", "uid-eu", "moto");
   p.visivel("v", "uid-v", "moto");
   p.join("r", "uid-r", ROLE);
-  p.update("eu", pos(BASE));
-  p.update("v", pos(norte(1)));
-  p.update("r", pos(norte(2)));
+  chegar(p, relogio, [["eu", BASE], ["v", norte(1)], ["r", norte(2)]]);
+  assert.equal((await p.neighborsFor("eu")).length, 2);
   const lista = await p.neighborsFor("eu", null, { ligado: false });
   assert.equal(lista.length, 1);
   assert.equal(lista[0].procurando, true);
@@ -288,6 +305,26 @@ test("contarAtivos conta os registros com sinal (para o limite de 500 por quadra
   assert.equal(p.contarAtivos(), 1);
 });
 
+test("alvos montados uma vez servem a vários espectadores com o mesmo resultado de listaPara", async () => {
+  const { p, relogio } = criar();
+  p.visivel("a", "uid-a", "moto");
+  p.join("b", "uid-b", ROLE);
+  p.visivel("b", "uid-b", "moto");
+  p.visivel("c", "uid-c", "moto");
+  chegar(p, relogio, [["a", BASE], ["b", norte(1)], ["c", norte(2)]]);
+  let desvios = 0;
+  const original = p.desvio.bind(p);
+  p.desvio = (...args) => { desvios++; return original(...args); };
+  const alvos = await p.alvos({});
+  assert.equal(desvios, 3); // um por alvo, não por par
+  for (const id of ["a", "b", "c"]) {
+    const eu = p.pessoas.get(id);
+    const viewer = { connId: id, uid: eu.uid, pos: eu.pos, rolê: eu.rolê, completo: eu.vis };
+    assert.deepEqual(p.listaDe(viewer, alvos), await p.neighborsFor(id));
+  }
+  assert.equal(JSON.stringify(alvos.map((x) => x.item ?? null)).includes("uid"), false);
+});
+
 test("histórico do parado fica pequeno (anexo do WebSocket tem 2 KB)", () => {
   const { p, relogio } = criar();
   p.join("a", "uid-com-28-caracteres-123456", ROLE);
@@ -297,5 +334,5 @@ test("histórico do parado fica pequeno (anexo do WebSocket tem 2 KB)", () => {
     p.update("a", pos(norte(0.001 * (k % 7)), { rumo: 123.456789 }));
   }
   const tamanho = new TextEncoder().encode(JSON.stringify(p.export("a"))).length;
-  assert.ok(tamanho < 1100, `export com ${tamanho} bytes`);
+  assert.ok(tamanho < 1000, `export com ${tamanho} bytes`);
 });
