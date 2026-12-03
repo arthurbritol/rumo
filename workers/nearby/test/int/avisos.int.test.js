@@ -104,6 +104,40 @@ describe("avisos da comunidade (DO de verdade)", { timeout: 20000 }, () => {
     expect(h.json.espera).toBeGreaterThan(60);
   });
 
+  it("sim repetido do mesmo uid (e do autor na criação) não renova nem gasta cota", async () => {
+    const stub = novo();
+    const ana = unico("uid-ana");
+    const bia = unico("uid-bia");
+    const { json } = await criar(stub, ana, "blitz", P.lat, P.lon);
+    const id = json.aviso.id;
+    const v = await votar(stub, bia, id, "sim", P.lat, P.lon);
+    const conf = v.json.aviso.confirmadoEm;
+    for (let i = 0; i < 25; i++) {
+      const r = await votar(stub, bia, id, "sim", P.lat, P.lon);
+      expect(r.status).toBe(200);
+      expect(r.json.aviso.confirmadoEm).toBe(conf);
+    }
+    const autor = await criar(stub, ana, "blitz", P.lat, P.lon);
+    expect(autor.status).toBe(200);
+    expect(autor.json.existente).toBe(true);
+    expect(autor.json.aviso.confirmadoEm).toBe(conf);
+  });
+
+  it("cota de votos da Conta: 21º voto que muda algo no minuto dá 429", async () => {
+    const stub = novo();
+    const { json } = await criar(stub, unico("uid"), "buraco", P.lat, P.lon);
+    const bia = unico("uid-bia");
+    for (let i = 0; i < 20; i++) {
+      expect((await votar(stub, bia, json.aviso.id, i % 2 ? "sim" : "nao", P.lat, P.lon)).status).toBe(200);
+    }
+    const r = await votar(stub, bia, json.aviso.id, "nao", P.lat, P.lon);
+    expect(r.status).toBe(429);
+    expect(r.json.erro).toBe("espera");
+    const t0 = Date.now();
+    await runInDurableObject(conta(bia), (inst) => { inst.now = () => t0 + 61_000; });
+    expect((await votar(stub, bia, json.aviso.id, "nao", P.lat, P.lon)).status).toBe(200);
+  });
+
   it("conta suspensa: 403 nas escritas, GET livre", async () => {
     const stub = novo();
     const { json } = await criar(stub, unico("uid"), "alagamento", P.lat, P.lon);

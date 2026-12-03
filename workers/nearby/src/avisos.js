@@ -7,14 +7,16 @@
 //   GET  /lista   [If-None-Match] -> 200 {avisos:[visao...]} + ETag | 304
 //   POST /criar   {tipo,lat,lon}  -> 201 {aviso} | 200 {aviso, existente:true} (duplicata virou voto "sim")
 //                                   400 tipo_invalido|posicao_invalida|mensagem_invalida, 403 suspenso, 429 espera
-//   POST /voto    {id,voto,lat,lon} -> 200 {aviso} | 200 {removido:true} (6º "não"), 404 inexistente, 422 longe, 403
+//   POST /voto    {id,voto,lat,lon} -> 200 {aviso} | 200 {removido:true} (6º "não"), 404 inexistente, 422 longe, 403,
+//                                   429 espera (cota de votos da Conta: 20 por minuto). Repetir o mesmo voto é
+//                                   idempotente: não renova, não gasta cota e não escreve.
 //   Conta fora do ar ao escrever: 503 indisponivel (falha fechada; a leitura não depende da Conta).
 //
 // Alarme a cada 10 min apaga expirados e desmentidos; sem avisos guardados, não reagenda.
 // Aviso expirado nunca sai no /lista nem aceita voto, mesmo antes da varredura.
 
 import {
-  ativo, desmentido, registrarVoto, visao, novoAviso, validarCriacao, validarVoto,
+  ativo, desmentido, registrarVoto, visao, votoDe, novoAviso, validarCriacao, validarVoto,
   ID_AVISO_RE, MAX_POR_CELULA, RAIO_DUPLICATA_M, RAIO_VOTO_M,
 } from "./avisos-regras.js";
 import { cellId, distanceM } from "./geo.js";
@@ -29,6 +31,8 @@ const json = (corpo, status = 200, extra = {}) =>
     status,
     headers: { "content-type": "application/json", "cache-control": "no-store", ...extra },
   });
+
+const espera = (s) => json({ erro: "espera", espera: s }, 429, { "retry-after": String(s) });
 
 function hex(bytes) {
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -104,10 +108,23 @@ export class Avisos {
     return melhor;
   }
 
+  // Grava o "sim" da pessoa na duplicata (sem nova consulta de cota: quem chama já cuidou disso).
   async confirmarDuplicata(a, uid) {
     const novo = registrarVoto(a, uid, "sim", this.now());
-    await this.ctx.storage.put(PREFIXO + novo.id, novo);
+    if (novo !== a) await this.ctx.storage.put(PREFIXO + novo.id, novo);
     return json({ aviso: visao(novo, uid), existente: true });
+  }
+
+  // Duplicata achada antes de qualquer cota: "sim" repetido é idempotente (nem cota nem escrita);
+  // senão gasta a cota de votos e regrava em cima do estado lido DEPOIS da chamada à Conta.
+  async votarNaDuplicata(dup, uid) {
+    if (votoDe(dup, uid) === "sim") return json({ aviso: visao(dup, uid), existente: true });
+    const cota = await this.cota(uid, "/cota-voto");
+    if (cota === null) return json({ erro: "indisponivel" }, 503);
+    if (!cota.ok) return espera(cota.espera);
+    const atual = await this.ctx.storage.get(PREFIXO + dup.id);
+    if (!atual || !ativo(atual, this.now())) return json({ erro: "inexistente" }, 404);
+    return this.confirmarDuplicata(atual, uid);
   }
 
   async criar(corpo, uid, cell) {
@@ -119,15 +136,16 @@ export class Avisos {
     if (susp === null) return json({ erro: "indisponivel" }, 503);
     if (susp) return json({ erro: "suspenso" }, 403);
 
-    // Duplicata vira voto "sim" e não gasta cota.
+    // Duplicata vira voto "sim": não gasta a cota de avisos, só a de votos (e nem essa se o "sim" já existia).
     const dup = await this.duplicata(v, this.now());
-    if (dup) return this.confirmarDuplicata(dup, uid);
+    if (dup) return this.votarNaDuplicata(dup, uid);
 
-    const cota = await this.cota(uid);
+    const cota = await this.cota(uid, "/cota-aviso");
     if (cota === null) return json({ erro: "indisponivel" }, 503);
-    if (!cota.ok) return json({ erro: "espera", espera: cota.espera }, 429, { "retry-after": String(cota.espera) });
+    if (!cota.ok) return espera(cota.espera);
 
     // A chamada à Conta abriu espaço para outro pedido: confere a duplicata de novo antes de gravar.
+    // Se só agora apareceu, vira o "sim" com a cota de avisos já gasta (não devolve nem gasta a de votos).
     const agora = this.now();
     const dup2 = await this.duplicata(v, agora);
     if (dup2) return this.confirmarDuplicata(dup2, uid);
@@ -151,12 +169,22 @@ export class Avisos {
     if (susp === null) return json({ erro: "indisponivel" }, 503);
     if (susp) return json({ erro: "suspenso" }, 403);
 
+    const lido = await this.ctx.storage.get(PREFIXO + id);
+    if (!lido || !ativo(lido, this.now())) return json({ erro: "inexistente" }, 404);
+    if (distanceM(lido, v) > RAIO_VOTO_M) return json({ erro: "longe" }, 422);
+    // Mesmo voto de novo: idempotente, sem cota e sem escrita.
+    if (votoDe(lido, uid) === v.voto) return json({ aviso: visao(lido, uid) });
+
+    const cota = await this.cota(uid, "/cota-voto");
+    if (cota === null) return json({ erro: "indisponivel" }, 503);
+    if (!cota.ok) return espera(cota.espera);
+
+    // Relê depois da chamada à Conta (outro pedido pode ter mudado ou apagado o aviso).
     const agora = this.now();
     const a = await this.ctx.storage.get(PREFIXO + id);
     if (!a || !ativo(a, agora)) return json({ erro: "inexistente" }, 404);
-    if (distanceM(a, v) > RAIO_VOTO_M) return json({ erro: "longe" }, 422);
-
     const novo = registrarVoto(a, uid, v.voto, agora);
+    if (novo === a) return json({ aviso: visao(a, uid) });
     if (desmentido(novo)) {
       await this.ctx.storage.delete(PREFIXO + id);
       return json({ removido: true });
@@ -186,9 +214,9 @@ export class Avisos {
   }
 
   // {ok:true} | {ok:false, espera} | null (sem resposta clara).
-  async cota(uid) {
+  async cota(uid, rota) {
     try {
-      const { corpo } = await this.chamarConta(uid, `/cota-aviso?uid=${encodeURIComponent(uid)}`, "POST");
+      const { corpo } = await this.chamarConta(uid, `${rota}?uid=${encodeURIComponent(uid)}`, "POST");
       if (corpo.ok === true) return { ok: true };
       if (corpo.ok === false && Number.isFinite(corpo.espera)) return { ok: false, espera: Math.max(1, Math.ceil(corpo.espera)) };
       return null;

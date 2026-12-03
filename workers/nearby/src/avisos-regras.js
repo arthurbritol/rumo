@@ -78,8 +78,17 @@ export function ativo(aviso, agora) {
   return agora < aviso.confirmadoEm + validade && !desmentido(aviso);
 }
 
-// Devolve uma cópia com o voto da pessoa (um por pessoa; trocar vale). Só "sim" renova `confirmadoEm`.
+// Voto atual da pessoa no aviso ("sim", "nao" ou null).
+export function votoDe(aviso, uid) {
+  const v = Object.prototype.hasOwnProperty.call(aviso.votos ?? {}, uid) ? aviso.votos[uid] : null;
+  return v === "sim" || v === "nao" ? v : null;
+}
+
+// Devolve uma cópia com o voto da pessoa (um por pessoa; trocar vale). Só um "sim" NOVO da pessoa
+// (primeiro voto dela ou troca de "não" para "sim") renova `confirmadoEm`. Repetir o mesmo voto é
+// idempotente: devolve o próprio `aviso` (mesma referência), para ninguém manter um aviso vivo sozinho.
 export function registrarVoto(aviso, uid, voto, agora) {
+  if (votoDe(aviso, uid) === voto) return aviso;
   const votos = { ...aviso.votos, [uid]: voto };
   return { ...aviso, votos, confirmadoEm: voto === "sim" ? agora : aviso.confirmadoEm };
 }
@@ -87,7 +96,7 @@ export function registrarVoto(aviso, uid, voto, agora) {
 // O que o app vê: contagens e o voto de quem pergunta; nenhum uid.
 export function visao(aviso, uid) {
   const { sim, nao } = contar(aviso);
-  const meu = Object.prototype.hasOwnProperty.call(aviso.votos ?? {}, uid) ? aviso.votos[uid] : null;
+  const meu = votoDe(aviso, uid);
   return {
     id: aviso.id,
     tipo: aviso.tipo,

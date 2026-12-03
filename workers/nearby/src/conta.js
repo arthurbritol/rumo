@@ -11,6 +11,8 @@
 //   POST /cota-denuncia?alvo=<uid>[&desfazer=1], POST /denunciar?por=&motivo=[&lat=&lon=][&uid=<denunciado>], GET /denuncias
 //   POST /cota-aviso?uid=<uid> -> {ok:true} | 409 {ok:false, espera:<segundos>} (avisos da comunidade:
 //     1 por 60 s e 10 por hora por pessoa, global; só o DO Avisos chama, antes de criar um aviso novo)
+//   POST /cota-voto?uid=<uid>  -> {ok:true} | 409 {ok:false, espera:<segundos>} (votos nos avisos: 20 por minuto;
+//     o DO Avisos só chama quando o voto mudaria algo)
 //   GET /suspensao -> {ok, suspenso, ate}; POST /suspensao?acao=por|tirar (Tarefa 16; manual; `ate` fica null:
 //     a suspensão nunca expira sozinha, só o dono reverte com `tirar`)
 //   Suspensão automática (Tarefa 22): /denunciar marca suspensa quando a Conta tem 3 denúncias de uids DIFERENTES
@@ -59,6 +61,8 @@ const ENTREGA_MS = 72 * 3_600_000; // confirmação (duas marcas válidas) segue
 const PRAZO_OUTRA_CONTA_MS = 2000; // prazo da pergunta à Conta do outro lado
 const COTA_AVISO_INTERVALO_MS = 60_000; // avisos da comunidade: no máximo 1 a cada 60 s
 const COTA_AVISOS_HORA = 10; // e 10 por hora
+const COTA_VOTOS_MINUTO = 20; // votos nos avisos da comunidade por minuto
+const COTA_VOTO_JANELA_MS = 60_000;
 export const INDICE_UID = "__indice__";
 const MAX_INDICE = 500;
 export const MOTIVOS_DENUNCIA = ["incomodo", "comportamento", "falso", "outro"];
@@ -82,7 +86,7 @@ export class Conta {
     if (["/amigo", "/amigo-marca", "/amigo-confirmar", "/amigos-confirmados", "/amigo-entregue"].includes(url.pathname)) {
       return this.amigos(request, url);
     }
-    if (["/bloquear", "/bloqueios", "/cota-denuncia", "/cota-aviso", "/denunciar", "/denuncias", "/suspensao", "/indice", "/indice-add"].includes(url.pathname)) {
+    if (["/bloquear", "/bloqueios", "/cota-denuncia", "/cota-aviso", "/cota-voto", "/denunciar", "/denuncias", "/suspensao", "/indice", "/indice-add"].includes(url.pathname)) {
       return this.seguranca(request, url);
     }
     if (url.pathname !== "/abrir" && url.pathname !== "/fechar") return json({ ok: false, erro: "nao_encontrado" }, 404);
@@ -287,6 +291,18 @@ export class Conta {
         // `simular=1`: só confere os tetos (a Celula usa para responder igual sem gravar).
         if (url.searchParams.get("simular") !== "1") await this.ctx.storage.put("bloqueios", b);
       }
+      return json({ ok: true });
+    }
+
+    if (url.pathname === "/cota-voto") {
+      const uid = url.searchParams.get("uid") ?? "";
+      if (!UID_RE.test(uid)) return json({ ok: false, erro: "parametro_invalido" }, 400);
+      const feitos = ((await this.ctx.storage.get("cotaVotos")) ?? []).filter((t) => agora - t < COTA_VOTO_JANELA_MS);
+      if (feitos.length >= COTA_VOTOS_MINUTO) {
+        return json({ ok: false, espera: Math.max(1, Math.ceil((feitos[0] + COTA_VOTO_JANELA_MS - agora) / 1000)) }, 409);
+      }
+      feitos.push(agora);
+      await this.ctx.storage.put("cotaVotos", feitos);
       return json({ ok: true });
     }
 

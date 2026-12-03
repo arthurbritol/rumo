@@ -165,13 +165,13 @@ Usuários logados avisam **blitz, acidente, buraco, obstáculo na pista e via al
 
 **Onde roda.** No mesmo Worker `rumo-nearby`, em um Durable Object `Avisos` por quadrado de 1° x 1° (o mesmo quadrado de `cellId`), com um registro por aviso no storage SQLite do DO (chave `a:<id>`). Nada no Firestore. Binding `AVISOS`, migração `v2` (`new_sqlite_classes = ["Avisos"]`) no `wrangler.toml`. A cota de criação fica na `Conta` (uma por pessoa), então vale para todos os quadrados.
 
-**Contrato.** Todas as rotas exigem `Authorization: Bearer <ID token do Firebase>` (a mesma conferência do `/ws`; token ausente ou inválido: `401`; o uid reservado do índice é recusado). O Worker apaga qualquer `x-rumo-*` do cliente e manda ao DO só `x-rumo-uid` e `x-rumo-cell` definidos por ele (o token não chega ao DO). Corpo até 2 KB; JSON malformado ou corpo maior: `400 mensagem_invalida`. Erros vêm como `{"erro": "<código>"}`.
+**Contrato.** Todas as rotas exigem `Authorization: Bearer <ID token do Firebase>` (a mesma conferência do `/ws`; token ausente ou inválido: `401`; o uid reservado do índice é recusado). O Worker não repassa os cabeçalhos do cliente: cria um pedido interno novo, só com `x-rumo-uid` e `x-rumo-cell` definidos por ele (mais `If-None-Match` no `GET` e `content-type`), então nenhum `x-rumo-*` do cliente nem o token chega ao DO. Corpo até 2 KB; JSON malformado ou corpo maior: `400 mensagem_invalida`. Erros vêm como `{"erro": "<código>"}`.
 
 | Rota | Corpo | Respostas |
 |---|---|---|
 | `GET /avisos?cell=<lat>:<lon>` (com `If-None-Match` opcional) | — | `200 {avisos:[...]}` com `ETag`; `304` sem corpo se o `ETag` não mudou; quadrado malformado ou fora do Brasil: `404` |
 | `POST /avisos` | `{tipo, lat, lon}` | `201 {aviso}`; `200 {aviso, existente:true}` quando virou voto "sim" numa duplicata; `400 tipo_invalido\|posicao_invalida\|mensagem_invalida`; `403 suspenso`; `429 {erro:"espera", espera:<segundos>}` (com `Retry-After`) |
-| `POST /avisos/<lat>:<lon>:<16 hex>/voto` | `{voto:"sim"\|"nao", lat, lon}` | `200 {aviso}`; `200 {removido:true}` no 6º "não"; `404 inexistente` (id malformado, de quadrado fora do Brasil, apagado ou expirado); `422 longe`; `400`; `403 suspenso` |
+| `POST /avisos/<lat>:<lon>:<16 hex>/voto` | `{voto:"sim"\|"nao", lat, lon}` | `200 {aviso}`; `200 {removido:true}` no 6º "não"; `404 inexistente` (id malformado, de quadrado fora do Brasil, apagado ou expirado; o id só vale em minúsculas, como o servidor gera); `422 longe`; `400`; `403 suspenso`; `429 espera` (cota de votos) |
 
 Cada aviso na resposta é `{id, tipo, lat, lon, criadoEm, confirmadoEm, sim, nao, meuVoto}` (tempos em ms desde 1970; `meuVoto` é `"sim"`, `"nao"` ou `null`). **Nunca contém `uid`** de ninguém: quem avisou e quem votou ficam só no servidor (para impedir voto duplo) e são apagados junto com o aviso. O `ETag` depende também do `meuVoto`, então é por pessoa.
 
@@ -182,10 +182,12 @@ O id do aviso carrega o quadrado onde ele foi criado; o voto vai ao DO desse qua
 - Tipos: `blitz`, `acidente`, `buraco`, `obstaculo`, `alagamento`. Posição: números finitos dentro do retângulo do Brasil (o mesmo do `/ws`); string, `NaN` ou fora do Brasil: `400 posicao_invalida`, sem criar nada.
 - Validade sem nenhum "sim" novo, contada do último "sim" (ou da criação): blitz 3 h, acidente 3 h, obstáculo 6 h, via alagada 12 h, buraco 14 dias. Cada "sim" renova a validade inteira; "não" não renova.
 - O autor conta como um "sim". Um voto por pessoa por aviso; trocar de voto vale (trocar de "não" para "sim" tira a pessoa da conta dos "não"; o autor também pode trocar).
+- Só um "sim" **novo** da pessoa renova a validade (primeiro voto dela ou troca de "não" para "sim"). Repetir o mesmo voto (inclusive o autor criando de novo no mesmo ponto) é idempotente: não renova, não grava e não gasta cota; devolve o aviso como está. Assim ninguém mantém um aviso vivo sozinho.
 - Com **6 ou mais pessoas diferentes** em "não", o aviso é apagado na hora (5 mantém).
-- Duplicata: criar um aviso do **mesmo tipo** a até **150 m** de outro ativo no mesmo quadrado vira um voto "sim" nele (resposta `existente:true`) e **não gasta cota**. Perto da divisa de quadrado pode sobrar um duplicado (aceito).
+- Duplicata: criar um aviso do **mesmo tipo** a até **150 m** de outro ativo no mesmo quadrado vira um voto "sim" nele (resposta `existente:true`) e não gasta a cota de avisos, só a de votos (e nenhuma se a pessoa já tinha "sim" nele). Caso raro: se a duplicata só aparece na segunda conferência (outro pedido a criou enquanto a `Conta` liberava a cota de avisos), o "sim" é gravado com a cota de avisos já gasta (não é devolvida). Perto da divisa de quadrado pode sobrar um duplicado (aceito).
 - Voto só com a posição enviada a até **2 km** do aviso (senão `422 longe`).
 - Criação: **1 a cada 60 s e 10 por hora por pessoa**, contados pela `Conta` (`POST /cota-aviso?uid=<uid>` -> `{ok:true}` ou `409 {ok:false, espera}`; só o DO chama). Recusa não gasta cota.
+- Votos (inclusive a duplicata que vira "sim"): **20 por minuto por pessoa**, pela `Conta` (`POST /cota-voto?uid=<uid>`, mesmo formato); excedeu: `429 {erro:"espera", espera}`. Só gasta quando o voto muda algo.
 - Conta suspensa (`Conta /suspensao`) não cria nem vota (`403 suspenso`); a leitura segue livre. Sem resposta clara da `Conta` (fora do ar ou lenta, prazo de 3 s), criar e votar falham fechados com `503 indisponivel`.
 - `GET` devolve no máximo **300** avisos, os de `confirmadoEm` mais recente primeiro. Aviso expirado ou desmentido **nunca** sai no `GET` nem aceita voto, mesmo antes da varredura.
 - Varredura: o alarme do DO roda a cada **10 min** enquanto houver avisos guardados e apaga os expirados e desmentidos.

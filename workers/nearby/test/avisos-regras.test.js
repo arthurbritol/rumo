@@ -117,3 +117,21 @@ test("formato do id do aviso", () => {
     assert.ok(!ID_AVISO_RE.test(id), id);
   }
 });
+
+test("mesmo uid repetindo sim não renova; troca de não para sim renova", () => {
+  const a = base("blitz");
+  const b = registrarVoto(a, "autor", "sim", T0 + 2 * H);
+  assert.equal(b, a, "idempotente: mesma referência");
+  assert.equal(b.confirmadoEm, T0);
+  assert.equal(ativo(b, T0 + 3 * H), false);
+  const c = registrarVoto(a, "x", "sim", T0 + H);
+  assert.equal(c.confirmadoEm, T0 + H);
+  const d = registrarVoto(c, "x", "sim", T0 + 2 * H);
+  assert.equal(d, c);
+  assert.equal(d.confirmadoEm, T0 + H);
+  const e = registrarVoto(d, "x", "nao", T0 + 2 * H);
+  assert.equal(e.confirmadoEm, T0 + H, "não não renova");
+  assert.equal(registrarVoto(e, "x", "nao", T0 + 2 * H), e, "não repetido também é idempotente");
+  const f = registrarVoto(e, "x", "sim", T0 + 2.5 * H);
+  assert.equal(f.confirmadoEm, T0 + 2.5 * H, "troca de não para sim renova");
+});

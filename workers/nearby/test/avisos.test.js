@@ -140,6 +140,20 @@ test("Conta /cota-aviso: 1 por 60 s e 10 por hora, com espera em segundos", asyn
   assert.equal((await c.fetch(new Request("https://conta/cota-aviso?uid=u1", { method: "GET" }))).status, 405);
 });
 
+test("Conta /cota-voto: 20 por minuto, com espera em segundos", async () => {
+  const c = new Conta({ storage: storageFalso() }, {});
+  const rel = { t: 7_000_000 };
+  c.now = () => rel.t;
+  const cota = async () => (await c.fetch(new Request("https://conta/cota-voto?uid=u1", { method: "POST" }))).json();
+  for (let i = 0; i < 20; i++) { assert.deepEqual(await cota(), { ok: true }, `v${i}`); rel.t += 1000; }
+  // 20 entre t e t+19 s; agora t+20 s: espera até o primeiro sair do minuto (40 s)
+  assert.deepEqual(await cota(), { ok: false, espera: 40 });
+  rel.t = 7_000_000 + 60_000;
+  assert.deepEqual(await cota(), { ok: true });
+  assert.equal((await c.fetch(new Request("https://conta/cota-voto?uid=", { method: "POST" }))).status, 400);
+  assert.equal((await c.fetch(new Request("https://conta/cota-voto?uid=u1", { method: "GET" }))).status, 405);
+});
+
 // --- criação, listagem, ETag ---
 
 test("criar e listar: 201, id do quadrado, autor conta como sim, nenhum uid na resposta", async () => {
@@ -283,6 +297,71 @@ test("GET devolve no máximo 300, maior confirmadoEm primeiro", async () => {
   w.relogio.t += 1000;
   await w.votar("uid-y", ids[0], "sim", -20.01, -40.3);
   assert.equal((await w.listar("uid-x")).json.avisos[0].id, ids[0]);
+});
+
+test("mesmo uid repetindo sim não renova, não escreve e não gasta cota", async () => {
+  const w = mundo();
+  const { json } = await w.criar("uid-ana", "blitz", P.lat, P.lon);
+  const id = json.aviso.id;
+  const t0 = w.relogio.t;
+  w.relogio.t += 1000;
+  const v1 = await w.votar("uid-bia", id, "sim", P.lat, P.lon);
+  assert.equal(v1.json.aviso.confirmadoEm, t0 + 1000);
+  const avs = w.avisos.get("-21:-41");
+  let escritas = 0;
+  const put = avs.ctx.storage.put.bind(avs.ctx.storage);
+  avs.ctx.storage.put = async (k, v) => { escritas++; return put(k, v); };
+  for (let i = 0; i < 30; i++) { // 30 > cota de 20 por minuto: não gastou cota
+    w.relogio.t += 60_000;
+    const r = await w.votar("uid-bia", id, "sim", P.lat, P.lon);
+    assert.equal(r.status, 200, `rep ${i}`);
+    assert.equal(r.json.aviso.confirmadoEm, t0 + 1000);
+    assert.equal(r.json.aviso.sim, 2);
+  }
+  assert.equal(escritas, 0);
+  // o autor repetindo também não renova
+  assert.equal((await w.votar("uid-ana", id, "sim", P.lat, P.lon)).json.aviso.confirmadoEm, t0 + 1000);
+  w.relogio.t = t0 + 1000 + VALIDADE_MS.blitz;
+  assert.equal((await w.listar("uid-ana")).json.avisos.length, 0, "expira apesar das repetições");
+});
+
+test("autor repetindo a criação no mesmo ponto não renova nem gasta cota", async () => {
+  const w = mundo();
+  const a = await w.criar("uid-ana", "acidente", P.lat, P.lon);
+  const t0 = w.relogio.t;
+  for (let i = 0; i < 25; i++) {
+    w.relogio.t += 5 * 60_000; // 25 x 5 min > 2 h
+    if (w.relogio.t >= t0 + VALIDADE_MS.acidente) break;
+    const r = await w.criar("uid-ana", "acidente", P.lat, P.lon);
+    assert.equal(r.status, 200, `rep ${i}`);
+    assert.equal(r.json.existente, true);
+    assert.equal(r.json.aviso.id, a.json.aviso.id);
+    assert.equal(r.json.aviso.confirmadoEm, t0);
+  }
+  w.relogio.t = t0 + VALIDADE_MS.acidente;
+  assert.equal((await w.listar("uid-ana")).json.avisos.length, 0);
+});
+
+test("cota de votos: 20 por minuto; o 21º voto que muda algo dá 429; duplicata nova também conta", async () => {
+  const w = mundo();
+  const { json } = await w.criar("uid-ana", "buraco", P.lat, P.lon);
+  const id = json.aviso.id;
+  for (let i = 0; i < 20; i++) {
+    const r = await w.votar("uid-bia", id, i % 2 ? "sim" : "nao", P.lat, P.lon);
+    assert.equal(r.status, 200, `v${i}`);
+  }
+  const r = await w.votar("uid-bia", id, "nao", P.lat, P.lon);
+  assert.equal(r.status, 429);
+  assert.equal(r.json.erro, "espera");
+  assert.ok(r.json.espera >= 1 && r.json.espera <= 60);
+  // o último voto gravado foi "sim" (i=19): repetir "sim" é idempotente e passa mesmo sem cota
+  assert.equal((await w.votar("uid-bia", id, "sim", P.lat, P.lon)).status, 200);
+  // outro aviso (de outra pessoa): virar duplicata para uid-bia também gasta a cota de votos
+  await w.criar("uid-caio", "blitz", -20.5, -40.5);
+  const d = await w.criar("uid-bia", "blitz", -20.5, -40.5);
+  assert.equal(d.status, 429);
+  w.relogio.t += 60_000;
+  assert.equal((await w.criar("uid-bia", "blitz", -20.5, -40.5)).json.existente, true);
 });
 
 // --- cota, suspensão, falhas ---
