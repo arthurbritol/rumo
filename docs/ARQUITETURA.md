@@ -411,10 +411,10 @@ Quem está na estrada avisa **blitz, acidente, buraco, obstáculo na pista e via
 - Aviso **desmentido** pelos votos com o polling parado (mapa fora da tela, ex.: navegando com a tela apagada) **pode tocar até vencer**, porque a voz usa a última lista recebida; só a validade a descarta.
 - Perto da divisa de quadrado pode sobrar um aviso duplicado (inofensivo, ambos expiram). `GET` devolve no máximo 300 avisos por quadrado (os de confirmação mais recente).
 - O storage do quadrado não tem teto próprio (cresce à razão da cota e encolhe com a validade); o `GET` lê tudo do quadrado.
-- Custo: ~60 requisições por hora por usuário ativo; com muitos usuários exigirá reduzir a frequência ou passar a push por WebSocket.
+- Custo: até 4 `GET` por minuto por usuário ativo (um por quadrado, no máximo 4; tipicamente 1 ou 2), ou seja, até 240 por hora (tipicamente 60 a 120); com muitos usuários exigirá reduzir a frequência ou passar a push por WebSocket.
 - O relógio do aparelho define "há N min" e o vencimento; relógio muito errado distorce ambos.
 - Layout do botão "Avisar", do cartão e dos ícones só foi conferido pelo código, não em aparelho: validar com o roteiro de teste.
-- **Publicação**: o servidor (workflow `deploy-nearby`, migração `v2`) precisa estar publicado **antes** do app; o app antigo não conhece os avisos, mas o novo sem servidor só mostra erro de rede ao avisar.
+- **Publicação**: o servidor (workflow `deploy-nearby`, migração `v2`) precisa estar publicado **antes** do app; o app antigo não conhece os avisos; o novo sem o servidor novo mostra "Não foi possível enviar o aviso. Tente de novo." ao avisar e a lista fica desatualizada (pinos como antigos).
 
 ## Serviços externos
 

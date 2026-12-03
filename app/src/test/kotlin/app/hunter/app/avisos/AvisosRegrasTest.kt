@@ -9,6 +9,21 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AvisosRegrasTest {
+    @Test
+    fun `centro dos avisos navegando e sempre a posicao do aparelho`() {
+        val aqui = -23.5 to -46.6
+        val tela = -22.9 to -43.2
+        assertEquals(aqui, centroDosAvisos(navegando = true, follow = false, live = aqui, centroTela = tela))
+        assertEquals(aqui, centroDosAvisos(navegando = true, follow = true, live = aqui, centroTela = tela))
+        assertEquals(tela, centroDosAvisos(navegando = false, follow = false, live = aqui, centroTela = tela))
+        assertEquals(aqui, centroDosAvisos(navegando = false, follow = true, live = aqui, centroTela = tela))
+        // sem GPS: navegando espera a posicao; mapa solto usa a tela; seguindo sem GPS, nada; solto sem tela, o GPS
+        assertNull(centroDosAvisos(navegando = true, follow = false, live = null, centroTela = tela))
+        assertNull(centroDosAvisos(navegando = false, follow = true, live = null, centroTela = tela))
+        assertEquals(aqui, centroDosAvisos(navegando = false, follow = false, live = aqui, centroTela = null))
+        assertNull(centroDosAvisos(navegando = false, follow = false, live = null, centroTela = null))
+    }
+
     private val min = 60_000L
     private val hora = 60 * min
     private val dia = 24 * hora

@@ -234,10 +234,13 @@ fun MapScreen(
     LaunchedEffect(avisosVm, mapaVisivel) {
         if (mapaVisivel) avisosVm.mensagem.collect { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show() }
     }
-    // Centro da busca: a posição do aparelho (que segue a rota à frente na navegação); com o mapa solto, o meio da tela.
+    // Centro da busca: a posição do aparelho (sempre, navegando: a lista alimenta a voz da rota); com o mapa solto fora da
+    // navegação, o meio da tela.
     var caixaDoMapa by remember { mutableStateOf<app.hunter.model.GeoBox?>(null) }
     val centroDaCaixa = caixaDoMapa?.let { (it.minLat + it.maxLat) / 2 to (it.minLon + it.maxLon) / 2 }
-    val centroAvisos = (if (!follow) centroDaCaixa else null) ?: live?.let { it.latitude to it.longitude }
+    val centroAvisos = app.hunter.app.avisos.centroDosAvisos(
+        navegando = nav.active, follow = follow, live = live?.let { it.latitude to it.longitude }, centroTela = centroDaCaixa,
+    )
     val centroAvisosRef = androidx.compose.runtime.rememberUpdatedState(centroAvisos)
     var nonce by remember { mutableIntStateOf(0) }
     var locationOk by remember { mutableStateOf(false) }

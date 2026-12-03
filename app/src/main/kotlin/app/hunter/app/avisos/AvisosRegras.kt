@@ -24,6 +24,19 @@ const val AVISO_MSG_FALHOU = "Não foi possível enviar o aviso. Tente de novo."
 const val AVISO_MSG_INDISPONIVEL = "Serviço indisponível agora. Tente de novo em instantes"
 const val AVISO_MSG_SEM_POSICAO = "Sem a sua posição atual. Ligue a localização para avisar"
 
+/**
+ * Centro (lat, lon) da busca dos avisos. Navegando é sempre a posição do aparelho ([live]): um gesto no mapa solta a câmera
+ * (`follow = false`), mas a lista também alimenta a voz da rota e não pode trocar pelos avisos em volta da câmera. Fora da
+ * navegação, com o mapa solto, o meio da tela ([centroTela]); seguindo (ou sem a tela ainda), a posição do aparelho.
+ */
+fun centroDosAvisos(
+    navegando: Boolean,
+    follow: Boolean,
+    live: Pair<Double, Double>?,
+    centroTela: Pair<Double, Double>?,
+): Pair<Double, Double>? =
+    if (navegando || follow) live else centroTela ?: live
+
 /** Verdadeiro só com a posição do aparelho conhecida e a menos de 2 km do aviso. */
 fun podeVotar(distanciaM: Double?): Boolean = distanciaM != null && distanciaM < RAIO_VOTO_M
 

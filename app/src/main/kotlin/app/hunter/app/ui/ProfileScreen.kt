@@ -666,8 +666,10 @@ fun ProfileScreen(
                     }
                 }
                 Text(
-                    text = "Voz, cartão e ícones no mapa durante a navegação e a gravação. Os dados vêm do OpenStreetMap, que no Brasil " +
-                        "ainda é incompleto: radar móvel e muitas lombadas não aparecem, e em pista dupla o aviso pode vir da pista contrária. Não deixe de olhar a via.",
+                    text = "Voz, cartão e ícones no mapa durante a navegação e a gravação. Radares, lombadas, travessias e pontos de atenção " +
+                        "vêm do OpenStreetMap, que no Brasil ainda é incompleto: radar móvel e muitas lombadas não aparecem. Os avisos da " +
+                        "comunidade vêm de outros usuários (voz só navegando com rota) e podem estar desatualizados. Em pista dupla o aviso " +
+                        "pode vir da pista contrária. Não deixe de olhar a via.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

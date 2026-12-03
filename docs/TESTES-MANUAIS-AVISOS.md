@@ -37,7 +37,7 @@ Precisa de 6 contas diferentes (ou combine com amigos). O servidor conta pessoas
 
 - [ ] 4.1 Com 5 pessoas diferentes votando **Não está mais**, o aviso continua no mapa (5 mantém).
 - [ ] 4.2 O 6º "não" de uma pessoa diferente apaga o aviso: aparece "Aviso removido. Obrigado!" e o pino some para quem votou e, em até ~1 min, para os outros aparelhos.
-- [ ] 4.3 Tocar num pino que acabou de ser removido por outra pessoa mostra "Esse aviso não existe mais" e o pino some.
+- [ ] 4.3 Votar (**Ainda está aqui** ou **Não está mais**) num aviso que acabou de ser removido por outra pessoa mostra "Esse aviso não existe mais" e o pino some (só tocar no pino abre o cartão normalmente, até a próxima busca tirá-lo).
 
 ## 5. Voto a mais de 2 km
 
