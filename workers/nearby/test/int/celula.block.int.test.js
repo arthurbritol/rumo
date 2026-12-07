@@ -407,6 +407,40 @@ describe("bloqueio: privacidade, encontros e propagação", { timeout: 25000 }, 
     expect((await bloqueios(uB)).bloqueadoPor).toEqual([uA]);
     expect((await bloqueios(uA)).bloqueados).toEqual([uB]);
   });
+
+  it("quadrado vizinho: o bloqueio vale na hora nas Celulas (dos dois tipos) que o raio de 5 km toca, sem alarme", async () => {
+    // A bloqueia em -30:-51 a ~1,1 km da divisa com -29:-51; os dois também estão conectados lá.
+    const AQUI = "-30:-51", VIZ = "-29:-51";
+    const aqui = env.CELULA.get(env.CELULA.idFromName(AQUI));
+    const viz = env.CELULA.get(env.CELULA.idFromName(VIZ));
+    const vizCarro = env.CELULA.get(env.CELULA.idFromName(`c|${VIZ}`));
+    const uA = unico("uid-a"), uB = unico("uid-b");
+    const em = async (stub, uid, cell, lat, extra = {}) => {
+      const c = await conectar(stub, uid, { "x-rumo-cell": cell, ...extra });
+      c.enviar(ROLE);
+      c.enviar(posMsg(lat, -50.5));
+      return c;
+    };
+    const a = await em(aqui, uA, AQUI, -29.01);
+    const b = await em(aqui, uB, AQUI, -29.011);
+    const a2 = await em(viz, uA, VIZ, -28.99);
+    const b2 = await em(viz, uB, VIZ, -28.991);
+    // B também lê o quadrado vizinho do tipo carro (leitor do tipo oposto).
+    const bLe = await conectar(vizCarro, uB, { "x-rumo-cell": VIZ, "x-rumo-veic": "c", "x-rumo-ro": "1" });
+    bLe.enviar(posMsg(-28.991, -50.5));
+    expect(await esperar(() => lista(a)?.length === 1 && lista(a2)?.length === 1 && lista(b2)?.length === 1)).toBe(true);
+
+    a.enviar({ t: "bloquear", sessao: unicaSessao(a) });
+    expect(await esperar(() => ok(a, "bloqueio"))).toBe(true);
+    // Sem alarme nem releitura: o vizinho já aplicou nos dois sentidos.
+    expect(await esperar(() => lista(a2)?.length === 0 && lista(b2)?.length === 0)).toBe(true);
+    const vistoNoCarro = await runInDurableObject(vizCarro, (inst) =>
+      [...inst.bloq.values()].some((x) => x.uid === uB && x.bloqueadoPor.has(uA)));
+    expect(vistoNoCarro).toBe(true);
+    for (const x of [a, b, a2, b2, bLe]) {
+      expect(JSON.stringify(x.recebidas)).not.toContain("uid-");
+    }
+  });
 });
 
 describe("pares de encontros terminados (24 h)", { timeout: 25000 }, () => {

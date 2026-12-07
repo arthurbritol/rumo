@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { handle } from "../src/index.js";
 import { Avisos } from "../src/avisos.js";
 import { Conta, INDICE_UID } from "../src/conta.js";
-import { VALIDADE_MS } from "../src/avisos-regras.js";
+import { VALIDADE_MS, MAX_GUARDADOS } from "../src/avisos-regras.js";
 
 const PROJECT = "rumo-test";
 const enc = new TextEncoder();
@@ -516,4 +516,137 @@ test("DO recusa id de outro quadrado e pedido sem uid", async () => {
     body: JSON.stringify({ tipo: "blitz", lat: -19.5, lon: P.lon }),
   }));
   assert.equal(r3.status, 400);
+});
+
+// --- teto de armazenamento por quadrado ---
+
+// Semeia `n` avisos direto no storage do DO do quadrado -21:-41 (longe de P, sem duplicata).
+function semear(w, n, gerar) {
+  const avs = w.avisos.get("-21:-41");
+  for (let i = 0; i < n; i++) {
+    const a = gerar(i);
+    avs.ctx.storage.dados.set(`a:${a.id}`, a);
+  }
+  return avs;
+}
+const idSemente = (i) => `-21:-41:${i.toString(16).padStart(16, "0")}`;
+const guardados = (avs) => [...avs.ctx.storage.dados.keys()].filter((k) => k.startsWith("a:"));
+
+test("teto de 1000 guardados: quadrado cheio apaga o de confirmadoEm mais antigo antes de criar", async () => {
+  assert.equal(MAX_GUARDADOS, 1000);
+  const w = mundo();
+  await w.listar("uid-x"); // cria o DO
+  const agora = w.relogio.t;
+  const avs = semear(w, MAX_GUARDADOS, (i) => ({
+    id: idSemente(i), tipo: "buraco", lat: -20.9 + i * 0.0005, lon: -40.9,
+    criadoEm: agora - 100_000 + i, confirmadoEm: agora - 100_000 + i, votos: { [`s${i}`]: "sim" },
+  }));
+  const r = await w.criar("uid-ana", "blitz", P.lat, P.lon);
+  assert.equal(r.status, 201, "sem erro novo para o cliente");
+  const chaves = guardados(avs);
+  assert.equal(chaves.length, MAX_GUARDADOS);
+  assert.ok(!chaves.includes(`a:${idSemente(0)}`), "o mais antigo saiu");
+  assert.ok(chaves.includes(`a:${idSemente(1)}`));
+  assert.ok(chaves.includes(`a:${r.json.aviso.id}`));
+  // o GET continua devolvendo no máximo 300, o novo primeiro
+  const l = await w.listar("uid-x");
+  assert.equal(l.json.avisos.length, 300);
+  assert.equal(l.json.avisos[0].id, r.json.aviso.id);
+});
+
+test("teto: vencidos saem primeiro, mesmo mais novos que ativos; abaixo do teto nada é apagado", async () => {
+  const w = mundo();
+  await w.listar("uid-x");
+  const agora = w.relogio.t;
+  const avs = semear(w, MAX_GUARDADOS, (i) => i < 5
+    ? { // blitz vencida (3 h) mas com confirmadoEm mais recente que os buracos
+      id: idSemente(i), tipo: "blitz", lat: -20.9, lon: -40.9 + i * 0.01,
+      criadoEm: agora - VALIDADE_MS.blitz, confirmadoEm: agora - VALIDADE_MS.blitz, votos: { v: "sim" },
+    }
+    : {
+      id: idSemente(i), tipo: "buraco", lat: -20.8 + i * 0.0005, lon: -40.8,
+      criadoEm: agora - 2 * VALIDADE_MS.blitz - i, confirmadoEm: agora - 2 * VALIDADE_MS.blitz - i, votos: { v: "sim" },
+    });
+  const r = await w.criar("uid-ana", "acidente", P.lat, P.lon);
+  assert.equal(r.status, 201);
+  const chaves = guardados(avs);
+  assert.equal(chaves.length, MAX_GUARDADOS - 5 + 1, "só os 5 vencidos saíram");
+  for (let i = 0; i < 5; i++) assert.ok(!chaves.includes(`a:${idSemente(i)}`), `vencido ${i}`);
+  assert.ok(chaves.includes(`a:${idSemente(MAX_GUARDADOS - 1)}`), "o ativo mais antigo ficou");
+
+  // abaixo do teto: criar não apaga nada (nem vencido; isso é do alarme)
+  const w2 = mundo();
+  await w2.listar("uid-x");
+  const avs2 = semear(w2, 3, (i) => ({
+    id: idSemente(i), tipo: "blitz", lat: -20.9, lon: -40.9 + i * 0.01,
+    criadoEm: 0, confirmadoEm: 0, votos: { v: "sim" },
+  }));
+  assert.equal((await w2.criar("uid-ana", "acidente", P.lat, P.lon)).status, 201);
+  assert.equal(guardados(avs2).length, 4);
+});
+
+// --- rumo opcional ---
+
+const criarComRumo = (w, uid, tipo, lat, lon, rumo) => w.chamar("POST", "/avisos", { uid, corpo: { tipo, lat, lon, rumo } });
+const CHAVES_VISAO = ["confirmadoEm", "criadoEm", "id", "lat", "lon", "meuVoto", "nao", "rumo", "sim", "tipo"];
+
+test("rumo: criar devolve arredondado a 10 graus; GET e voto também; sem rumo ou inválido = null, nunca erro", async () => {
+  const w = mundo();
+  const a = await criarComRumo(w, "uid-ana", "blitz", P.lat, P.lon, 87.4);
+  assert.equal(a.status, 201);
+  assert.equal(a.json.aviso.rumo, 90);
+  assert.deepEqual(Object.keys(a.json.aviso).sort(), CHAVES_VISAO);
+  const sem = await w.criar("uid-bia", "buraco", -20.5, -40.5);
+  assert.equal(sem.status, 201);
+  assert.equal(sem.json.aviso.rumo, null);
+  for (const [i, rumo] of ["90", -5, 360, null, 1e9].entries()) {
+    const r = await criarComRumo(w, `uid-r${i}`, "obstaculo", -20.6 - i * 0.01, -40.6, rumo);
+    assert.equal(r.status, 201, String(rumo));
+    assert.equal(r.json.aviso.rumo, null, String(rumo));
+  }
+  const l = await w.listar("uid-caio");
+  const porId = Object.fromEntries(l.json.avisos.map((x) => [x.id, x]));
+  assert.equal(porId[a.json.aviso.id].rumo, 90);
+  assert.equal(porId[sem.json.aviso.id].rumo, null);
+  for (const x of l.json.avisos) assert.deepEqual(Object.keys(x).sort(), CHAVES_VISAO);
+  assert.ok(!l.txt.includes("uid-"));
+  const v = await w.votar("uid-caio", a.json.aviso.id, "sim", P.lat, P.lon);
+  assert.equal(v.json.aviso.rumo, 90);
+  assert.ok(!v.txt.includes("uid-"));
+  // o roteador repassa ao DO só o rumo validado
+  const pedido = w.reg.pedidos.find((p) => p.url.endsWith("/criar"));
+  assert.deepEqual(Object.keys(JSON.parse(await pedido.text())).sort(), ["lat", "lon", "rumo", "tipo"]);
+});
+
+test("rumo: duplicata (voto sim a 150 m) não sobrescreve o rumo do original", async () => {
+  const w = mundo();
+  const a = await criarComRumo(w, "uid-ana", "acidente", P.lat, P.lon, 10);
+  const d = await criarComRumo(w, "uid-bia", "acidente", norte(100), P.lon, 200);
+  assert.equal(d.status, 200);
+  assert.equal(d.json.existente, true);
+  assert.equal(d.json.aviso.id, a.json.aviso.id);
+  assert.equal(d.json.aviso.rumo, 10);
+  // original sem rumo continua sem rumo
+  const b = await w.criar("uid-caio", "buraco", -20.5, -40.5);
+  const d2 = await criarComRumo(w, "uid-davi", "buraco", -20.5, -40.5, 45);
+  assert.equal(d2.json.aviso.id, b.json.aviso.id);
+  assert.equal(d2.json.aviso.rumo, null);
+  const l = await w.listar("uid-x");
+  assert.deepEqual(l.json.avisos.map((x) => x.rumo).sort(), [10, null].sort());
+});
+
+test("rumo: aviso guardado antes do campo (sem rumo) sai com rumo null e aceita voto", async () => {
+  const w = mundo();
+  await w.listar("uid-x");
+  const agora = w.relogio.t;
+  const id = "-21:-41:00000000000000aa";
+  w.avisos.get("-21:-41").ctx.storage.dados.set(`a:${id}`, {
+    id, tipo: "buraco", lat: P.lat, lon: P.lon, criadoEm: agora, confirmadoEm: agora, votos: { "uid-velho": "sim" },
+  });
+  const l = await w.listar("uid-x");
+  assert.equal(l.json.avisos[0].rumo, null);
+  assert.deepEqual(Object.keys(l.json.avisos[0]).sort(), CHAVES_VISAO);
+  const v = await w.votar("uid-bia", id, "nao", P.lat, P.lon);
+  assert.equal(v.status, 200);
+  assert.equal(v.json.aviso.rumo, null);
 });

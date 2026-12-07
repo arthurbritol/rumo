@@ -34,12 +34,14 @@
 import { Presence } from "./presence.js";
 import { Encounters } from "./encounter.js";
 import { parseClientMessage, ID_ENCONTRO_RE } from "./protocol.js";
-import { applyOffset, cellId, distanceM, fuzzOffset } from "./geo.js";
+import { applyOffset, cellId, cellsInRadius, distanceM, fuzzOffset } from "./geo.js";
 import { combina } from "./match.js";
 import { MAX_BLOQUEADOS, MAX_MARCAS_AMIGO } from "./conta.js";
+import { RAIO_BONECOS_KM } from "./presence.js";
 
 const BLOQ_RENOVAR_MS = 300_000; // a lista de bloqueios de cada conexão é relida da Conta a cada 5 min (no alarme)
 const PRAZO_CONTA_MS = 3000; // prazo de cada chamada à Conta nas leituras de bloqueio e na segurança
+const PRAZO_OUTRAS_CELULAS_MS = 2000; // prazo único das chamadas internas de bloqueio a outras Celulas
 const SEGURANCA_INTERVALO_MS = 2000; // no máximo 1 bloquear/denunciar a cada 2 s por conexão
 const DENUNCIA_DEDUP_MS = 24 * 3_600_000;
 const PARES_MS = 24 * 3_600_000; // quem esteve no mesmo encontro pode bloquear/denunciar por 24 h
@@ -71,6 +73,26 @@ function novaSessao() {
 }
 
 const arred1 = (x) => Math.round(x * 10) / 10;
+
+// Nome da Celula que o Worker usa: moto = quadrado puro, carro = "c|quadrado".
+const nomeCelula = (cell, veic) => (veic === "carro" ? `c|${cell}` : cell);
+
+// Celulas avisadas na hora quando alguém bloqueia nesta Celula (`cell`, `veic`): a do tipo oposto no
+// mesmo quadrado e as dos dois tipos nos demais quadrados que o raio de 5 km da posição de quem
+// bloqueia toca. Nunca a própria. Sem posição válida: só o tipo oposto daqui.
+export function celulasDoBloqueio(cell, veic, pos) {
+  if (!cell) return [];
+  const nomes = new Set([nomeCelula(cell, veic === "carro" ? "moto" : "carro")]);
+  if (pos && Number.isFinite(pos.lat) && Number.isFinite(pos.lon)) {
+    for (const q of cellsInRadius(pos.lat, pos.lon, RAIO_BONECOS_KM)) {
+      if (q === cell) continue;
+      nomes.add(nomeCelula(q, "moto"));
+      nomes.add(nomeCelula(q, "carro"));
+    }
+  }
+  nomes.delete(nomeCelula(cell, veic));
+  return [...nomes];
+}
 
 export class Celula {
   constructor(ctx, env) {
@@ -1155,8 +1177,9 @@ export class Celula {
     this.aplicarBloqueio(a.uid, alvo.uid);
     await this.expulsarDoMesmoEncontro(a.uid, alvo.uid);
     this.mudou(true);
-    // Moto e carro se veem pelo leitor do tipo oposto: o bloqueio vale lá na hora também.
-    await this.avisarTipoOposto(a, alvo.uid);
+    // Moto e carro se veem pelo leitor do tipo oposto, e o raio de 5 km cruza a divisa dos quadrados:
+    // o bloqueio vale na hora também nessas Celulas.
+    await this.avisarOutrasCelulas(a, alvo.uid);
     let simetrico = false;
     try {
       const r = await this.chamarConta(alvo.uid, `/bloquear?uid=${eu}&sentido=bloqueadoPor`, "POST", PRAZO_CONTA_MS);
@@ -1168,33 +1191,42 @@ export class Celula {
     this.ok(ws, "bloqueio");
   }
 
-  // Uma chamada interna à Celula do outro tipo de veículo no mesmo quadrado (nome que o Worker usa:
-  // moto = quadrado puro, carro = "c|quadrado"). Falha só é registrada: lá o bloqueio chega na
-  // releitura de 5 min da Conta.
-  async avisarTipoOposto(a, uidAlvo) {
+  // Chamadas internas (em paralelo, um prazo só) às Celulas de celulasDoBloqueio. Quem recebe só aplica
+  // (bloqueioDeFora não repassa: sem loop). Falha só é registrada: lá o bloqueio chega na releitura de
+  // 5 min da Conta.
+  async avisarOutrasCelulas(a, uidAlvo) {
     const ns = this.env.CELULA;
     if (!ns || !a.cell) return;
-    const nome = a.veic === "carro" ? a.cell : `c|${a.cell}`;
+    const pos = this.presence.pessoas.get(a.connId)?.pos ?? a.leitura ?? a.ultima ?? null;
+    const nomes = celulasDoBloqueio(a.cell, a.veic, pos);
+    if (nomes.length === 0) return;
+    const corpo = JSON.stringify({ de: a.uid, para: uidAlvo });
+    const chamadas = nomes.map((nome) => {
+      const p = (async () => {
+        const r = await ns.get(ns.idFromName(nome)).fetch("https://celula/interno/bloqueio", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: corpo,
+        });
+        if (!r.ok) throw new Error(`status ${r.status}`);
+      })();
+      return p.catch((e) => console.error("falha ao avisar outra Celula do bloqueio", e?.message));
+    });
     let timer;
+    const limite = new Promise((res) => {
+      timer = setTimeout(() => {
+        console.error("prazo ao avisar outras Celulas do bloqueio");
+        res();
+      }, PRAZO_OUTRAS_CELULAS_MS);
+    });
     try {
-      const chamada = ns.get(ns.idFromName(nome)).fetch("https://celula/interno/bloqueio", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ de: a.uid, para: uidAlvo }),
-      });
-      chamada.catch(() => {});
-      const limite = new Promise((_, rej) => {
-        timer = setTimeout(() => rej(new Error("prazo")), PRAZO_CONTA_MS);
-      });
-      await Promise.race([chamada, limite]);
-    } catch (e) {
-      console.error("falha ao avisar a Celula do outro tipo", e?.message);
+      await Promise.race([Promise.all(chamadas), limite]);
     } finally {
       clearTimeout(timer);
     }
   }
 
-  // Bloqueio feito na Celula do outro tipo: vale já nas conexões daqui, nos dois sentidos.
+  // Bloqueio feito noutra Celula (tipo oposto ou quadrado vizinho): vale já nas conexões daqui, nos dois sentidos.
   async bloqueioDeFora(request) {
     let corpo;
     try {

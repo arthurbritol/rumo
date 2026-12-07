@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  TIPOS, VALIDADE_MS, LIMITE_NAO, RAIO_DUPLICATA_M, RAIO_VOTO_M, MAX_POR_CELULA,
+  TIPOS, VALIDADE_MS, LIMITE_NAO, RAIO_DUPLICATA_M, RAIO_VOTO_M, MAX_POR_CELULA, MAX_GUARDADOS,
   ativo, registrarVoto, desmentido, visao, novoAviso, validarCriacao, validarVoto, ID_AVISO_RE,
 } from "../src/avisos-regras.js";
 
@@ -17,6 +17,7 @@ test("constantes do spec", () => {
   assert.equal(RAIO_DUPLICATA_M, 150);
   assert.equal(RAIO_VOTO_M, 2000);
   assert.equal(MAX_POR_CELULA, 300);
+  assert.equal(MAX_GUARDADOS, 1000);
 });
 
 test("ativo expira por tipo no limite exato", () => {
@@ -78,7 +79,7 @@ test("visao não contém uid nem votos", () => {
   let a = base();
   a = registrarVoto(a, "uid-segredo", "nao", T0 + 1);
   const v = visao(a, "uid-segredo");
-  assert.deepEqual(Object.keys(v).sort(), ["confirmadoEm", "criadoEm", "id", "lat", "lon", "meuVoto", "nao", "sim", "tipo"]);
+  assert.deepEqual(Object.keys(v).sort(), ["confirmadoEm", "criadoEm", "id", "lat", "lon", "meuVoto", "nao", "rumo", "sim", "tipo"]);
   const txt = JSON.stringify(v);
   assert.ok(!txt.includes("uid-segredo"));
   assert.ok(!txt.includes("autor"));
@@ -88,7 +89,7 @@ test("visao não contém uid nem votos", () => {
 });
 
 test("validarCriacao: tipo e posição inválidos viram erro sem lançar", () => {
-  assert.deepEqual(validarCriacao({ tipo: "blitz", lat: -20.3, lon: -40.3 }), { ok: true, tipo: "blitz", lat: -20.3, lon: -40.3 });
+  assert.deepEqual(validarCriacao({ tipo: "blitz", lat: -20.3, lon: -40.3 }), { ok: true, tipo: "blitz", lat: -20.3, lon: -40.3, rumo: null });
   for (const tipo of ["", "Blitz", "radar", 3, null, undefined, "__proto__", "toString"]) {
     assert.deepEqual(validarCriacao({ tipo, lat: -20.3, lon: -40.3 }), { ok: false, erro: "tipo_invalido" }, String(tipo));
   }
@@ -134,4 +135,35 @@ test("mesmo uid repetindo sim não renova; troca de não para sim renova", () =>
   assert.equal(registrarVoto(e, "x", "nao", T0 + 2 * H), e, "não repetido também é idempotente");
   const f = registrarVoto(e, "x", "sim", T0 + 2.5 * H);
   assert.equal(f.confirmadoEm, T0 + 2.5 * H, "troca de não para sim renova");
+});
+
+test("rumo opcional: número finito em [0, 360) é guardado; fora disso ou ausente vira null, nunca erro", () => {
+  const ok = (rumo) => validarCriacao({ tipo: "blitz", lat: -20.3, lon: -40.3, rumo });
+  for (const r of [0, 87.4, 359.99, 180]) assert.deepEqual(ok(r), { ok: true, tipo: "blitz", lat: -20.3, lon: -40.3, rumo: r }, String(r));
+  for (const r of [-1, 360, 400, NaN, Infinity, -Infinity, "90", null, undefined, true, [90], { r: 90 }]) {
+    assert.deepEqual(ok(r), { ok: true, tipo: "blitz", lat: -20.3, lon: -40.3, rumo: null }, String(r));
+  }
+  // o erro de tipo/posição continua tendo prioridade; rumo nunca vira erro
+  assert.deepEqual(validarCriacao({ tipo: "radar", lat: -20.3, lon: -40.3, rumo: 90 }), { ok: false, erro: "tipo_invalido" });
+});
+
+test("rumo: novoAviso guarda; visao devolve inteiro arredondado a 10 graus ou null (aviso antigo sem o campo)", () => {
+  const com = (rumo) => visao(novoAviso({ id: "-21:-41:0123456789abcdef", tipo: "blitz", lat: -20.3, lon: -40.3, uid: "a", agora: T0, rumo }), "a").rumo;
+  assert.equal(com(87.4), 90);
+  assert.equal(com(84.9), 80);
+  assert.equal(com(0), 0);
+  assert.equal(com(354.9), 350);
+  assert.equal(com(355), 0, "355 arredonda para 360, que é 0");
+  assert.equal(com(359.99), 0);
+  assert.equal(com(null), null);
+  assert.equal(com(undefined), null);
+  assert.equal(novoAviso({ id: "x", tipo: "blitz", lat: 0, lon: 0, uid: "a", agora: T0 }).rumo, null);
+  // aviso guardado antes do campo existir
+  const antigo = { id: "-21:-41:0123456789abcdef", tipo: "buraco", lat: -20.3, lon: -40.3, criadoEm: T0, confirmadoEm: T0, votos: { a: "sim" } };
+  assert.equal(visao(antigo, "a").rumo, null);
+  // valor estranho guardado não vaza
+  assert.equal(visao({ ...antigo, rumo: "x" }, "a").rumo, null);
+  // o voto preserva o rumo
+  const r = registrarVoto(novoAviso({ id: "x", tipo: "blitz", lat: 0, lon: 0, uid: "a", agora: T0, rumo: 270 }), "b", "sim", T0 + 1);
+  assert.equal(visao(r, "b").rumo, 270);
 });

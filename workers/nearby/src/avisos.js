@@ -5,7 +5,8 @@
 //   x-rumo-cell quadrado deste DO
 //
 //   GET  /lista   [If-None-Match] -> 200 {avisos:[visao...]} + ETag | 304
-//   POST /criar   {tipo,lat,lon}  -> 201 {aviso} | 200 {aviso, existente:true} (duplicata virou voto "sim")
+//   POST /criar   {tipo,lat,lon,rumo?} -> 201 {aviso} | 200 {aviso, existente:true} (duplicata virou voto "sim";
+//                                   o rumo de quem confirmou não troca o do original)
 //                                   400 tipo_invalido|posicao_invalida|mensagem_invalida, 403 suspenso, 429 espera
 //   POST /voto    {id,voto,lat,lon} -> 200 {aviso} | 200 {removido:true} (6º "não"), 404 inexistente, 422 longe, 403,
 //                                   429 espera (cota de votos da Conta: 20 por minuto). Repetir o mesmo voto é
@@ -13,11 +14,13 @@
 //   Conta fora do ar ao escrever: 503 indisponivel (falha fechada; a leitura não depende da Conta).
 //
 // Alarme a cada 10 min apaga expirados e desmentidos; sem avisos guardados, não reagenda.
+// Teto de MAX_GUARDADOS (1000) por quadrado: criar com ele cheio apaga antes os vencidos/desmentidos
+// e, se ainda faltar espaço, os ativos de confirmadoEm mais antigo (o cliente não vê erro nenhum).
 // Aviso expirado nunca sai no /lista nem aceita voto, mesmo antes da varredura.
 
 import {
   ativo, desmentido, registrarVoto, visao, votoDe, novoAviso, validarCriacao, validarVoto,
-  ID_AVISO_RE, MAX_POR_CELULA, RAIO_DUPLICATA_M, RAIO_VOTO_M,
+  ID_AVISO_RE, MAX_GUARDADOS, MAX_POR_CELULA, RAIO_DUPLICATA_M, RAIO_VOTO_M,
 } from "./avisos-regras.js";
 import { cellId, distanceM } from "./geo.js";
 
@@ -151,7 +154,8 @@ export class Avisos {
     if (dup2) return this.confirmarDuplicata(dup2, uid);
 
     const id = `${cell}:${hex(crypto.getRandomValues(new Uint8Array(8)))}`;
-    const aviso = novoAviso({ id, tipo: v.tipo, lat: v.lat, lon: v.lon, uid, agora });
+    const aviso = novoAviso({ id, tipo: v.tipo, lat: v.lat, lon: v.lon, rumo: v.rumo, uid, agora });
+    await this.abrirEspaco(agora);
     await this.ctx.storage.put(PREFIXO + id, aviso);
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(agora + VARREDURA_MS);
     return json({ aviso: visao(aviso, uid) }, 201);
@@ -191,6 +195,20 @@ export class Avisos {
     }
     await this.ctx.storage.put(PREFIXO + id, novo);
     return json({ aviso: visao(novo, uid) });
+  }
+
+  // Quadrado cheio (MAX_GUARDADOS): apaga os mortos (vencidos/desmentidos) e, se ainda faltar, os ativos
+  // de confirmadoEm mais antigo, até sobrar lugar para um aviso novo.
+  async abrirEspaco(agora) {
+    const todos = await this.todos();
+    if (todos.length < MAX_GUARDADOS) return;
+    const mortos = [];
+    const vivos = [];
+    for (const a of todos) (ativo(a, agora) ? vivos : mortos).push(a);
+    vivos.sort((a, b) => a.confirmadoEm - b.confirmadoEm || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const excesso = Math.max(0, vivos.length - (MAX_GUARDADOS - 1));
+    const sai = [...mortos, ...vivos.slice(0, excesso)].map((a) => PREFIXO + a.id);
+    for (let i = 0; i < sai.length; i += LOTE_DELETE) await this.ctx.storage.delete(sai.slice(i, i + LOTE_DELETE));
   }
 
   async alarm() {

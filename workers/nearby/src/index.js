@@ -10,7 +10,7 @@
 //     quadrado do PONTO marcado (o dono do encontro), mesmo que a pessoa esteja em outro quadrado
 //   Avisos da comunidade (Authorization: Bearer <ID token do Firebase>; ver avisos.js):
 //     GET  /avisos?cell=<lat>:<lon>  [If-None-Match]  -> DO Avisos do quadrado
-//     POST /avisos {tipo,lat,lon}                      -> DO Avisos do quadrado do ponto
+//     POST /avisos {tipo,lat,lon,rumo?}                -> DO Avisos do quadrado do ponto
 //     POST /avisos/<lat>:<lon>:<16 hex>/voto {voto,lat,lon} -> DO Avisos do quadrado do ID (não de quem vota)
 //     Corpo até 2 KB; JSON malformado 400 mensagem_invalida. O DO recebe só x-rumo-uid/x-rumo-cell
 //     definidos aqui (nenhum cabeçalho do cliente, nem o token).
@@ -181,7 +181,7 @@ async function avisos(request, env, url, deps) {
     cell = cellId(v.lat, v.lon);
     if (!cellNoBrasil(cell)) return jsonAvisos({ erro: "posicao_invalida" }, 400);
     caminho = "/criar";
-    corpo = { tipo: v.tipo, lat: v.lat, lon: v.lon };
+    corpo = { tipo: v.tipo, lat: v.lat, lon: v.lon, rumo: v.rumo };
   } else {
     let id = mVoto[1];
     try { id = decodeURIComponent(id); } catch { /* fica como veio e o formato recusa */ }

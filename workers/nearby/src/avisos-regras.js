@@ -1,7 +1,8 @@
 // Regras puras dos avisos da comunidade (blitz, acidente, buraco, obstáculo, via alagada).
 // Sem I/O e sem relógio próprio: quem chama passa `agora`. Usadas pelo DO `Avisos` e pelo roteador.
 //
-// Aviso guardado: {id, tipo, lat, lon, criadoEm, confirmadoEm, votos: {uid: "sim"|"nao"}}.
+// Aviso guardado: {id, tipo, lat, lon, rumo, criadoEm, confirmadoEm, votos: {uid: "sim"|"nao"}}.
+// `rumo` (graus, 0 a 359.99, ou null) entrou depois: aviso guardado antes não tem o campo e vale null.
 // `votos` (com os uids) nunca sai do servidor: o que vai ao app é sempre `visao()`.
 
 const H = 3_600_000;
@@ -21,6 +22,7 @@ export const LIMITE_NAO = 6; // pessoas diferentes em "não" que derrubam o avis
 export const RAIO_DUPLICATA_M = 150; // mesmo tipo ativo até aqui vira voto "sim" em vez de aviso novo
 export const RAIO_VOTO_M = 2000; // só vota quem está até aqui do aviso
 export const MAX_POR_CELULA = 300; // máximo devolvido pelo GET (maior confirmadoEm primeiro)
+export const MAX_GUARDADOS = 1000; // teto guardado por quadrado: ao criar com ele cheio, saem os mais antigos
 
 // Mesmo retângulo do Brasil do roteador (index.js) e do Worker de trânsito.
 const BRASIL = { south: -34.0, north: 6.0, west: -74.5, east: -33.5 };
@@ -37,12 +39,23 @@ export function posicaoValida(lat, lon) {
 
 const ehObjeto = (o) => o !== null && typeof o === "object" && !Array.isArray(o);
 
-// Corpo do POST /avisos. Nunca lança.
+// Rumo opcional em graus: número finito em [0, 360); qualquer outra coisa é "sem rumo" (null).
+export function rumoValido(r) {
+  return typeof r === "number" && Number.isFinite(r) && r >= 0 && r < 360 ? r : null;
+}
+
+// Rumo que sai do servidor: inteiro arredondado a 10° (0..350) ou null.
+const arredRumo = (r) => {
+  const v = rumoValido(r);
+  return v === null ? null : (Math.round(v / 10) * 10) % 360;
+};
+
+// Corpo do POST /avisos. Nunca lança. `rumo` nunca é motivo de erro.
 export function validarCriacao(corpo) {
   if (!ehObjeto(corpo)) return { ok: false, erro: "mensagem_invalida" };
   if (!ehTipo(corpo.tipo)) return { ok: false, erro: "tipo_invalido" };
   if (!posicaoValida(corpo.lat, corpo.lon)) return { ok: false, erro: "posicao_invalida" };
-  return { ok: true, tipo: corpo.tipo, lat: corpo.lat, lon: corpo.lon };
+  return { ok: true, tipo: corpo.tipo, lat: corpo.lat, lon: corpo.lon, rumo: rumoValido(corpo.rumo) };
 }
 
 // Corpo do POST /avisos/<id>/voto. Nunca lança.
@@ -54,8 +67,8 @@ export function validarVoto(corpo) {
 }
 
 // Aviso novo: o autor já conta como um "sim".
-export function novoAviso({ id, tipo, lat, lon, uid, agora }) {
-  return { id, tipo, lat, lon, criadoEm: agora, confirmadoEm: agora, votos: { [uid]: "sim" } };
+export function novoAviso({ id, tipo, lat, lon, uid, agora, rumo = null }) {
+  return { id, tipo, lat, lon, rumo: rumoValido(rumo), criadoEm: agora, confirmadoEm: agora, votos: { [uid]: "sim" } };
 }
 
 function contar(aviso) {
@@ -93,7 +106,7 @@ export function registrarVoto(aviso, uid, voto, agora) {
   return { ...aviso, votos, confirmadoEm: voto === "sim" ? agora : aviso.confirmadoEm };
 }
 
-// O que o app vê: contagens e o voto de quem pergunta; nenhum uid.
+// O que o app vê: contagens, o voto de quem pergunta e o rumo (arredondado); nenhum uid.
 export function visao(aviso, uid) {
   const { sim, nao } = contar(aviso);
   const meu = votoDe(aviso, uid);
@@ -102,6 +115,7 @@ export function visao(aviso, uid) {
     tipo: aviso.tipo,
     lat: aviso.lat,
     lon: aviso.lon,
+    rumo: arredRumo(aviso.rumo),
     criadoEm: aviso.criadoEm,
     confirmadoEm: aviso.confirmadoEm,
     sim,
