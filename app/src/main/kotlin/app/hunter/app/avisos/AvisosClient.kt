@@ -47,7 +47,8 @@ sealed interface ResultadoEscrita {
 /** O que o [AvisosViewModel] usa do servidor (o [AvisosClient] em produção; um falso nos testes). */
 interface AvisosApi {
     suspend fun listar(cell: String, etag: String? = null): ResultadoLista
-    suspend fun criar(tipo: TipoAviso, lat: Double, lon: Double): ResultadoEscrita
+    /** [rumo] (0..359) só quando a pessoa anda; null omite o campo (servidor antigo ignora o que não conhece). */
+    suspend fun criar(tipo: TipoAviso, lat: Double, lon: Double, rumo: Int? = null): ResultadoEscrita
     suspend fun votar(id: String, voto: Voto, lat: Double, lon: Double): ResultadoEscrita
 }
 
@@ -88,8 +89,11 @@ class AvisosClient(
         }
     }
 
-    override suspend fun criar(tipo: TipoAviso, lat: Double, lon: Double): ResultadoEscrita {
-        val corpo = buildJsonObject { put("tipo", tipo.id); put("lat", lat); put("lon", lon) }.toString()
+    override suspend fun criar(tipo: TipoAviso, lat: Double, lon: Double, rumo: Int?): ResultadoEscrita {
+        val corpo = buildJsonObject {
+            put("tipo", tipo.id); put("lat", lat); put("lon", lon)
+            if (rumo != null) put("rumo", rumo)
+        }.toString()
         return escrever("$base/avisos", corpo)
     }
 
@@ -203,7 +207,9 @@ class AvisosClient(
             "nao" -> Voto.NAO
             else -> null
         }
-        return AvisoComunitario(id, tipo, lat, lon, criado, confirmado, p("sim")?.intOrNull ?: 0, p("nao")?.intOrNull ?: 0, meu)
+        // `rumo` é opcional (servidor antigo não manda): ausente, null ou fora de 0..359 vira null.
+        val rumo = p("rumo")?.intOrNull?.takeIf { it in 0..359 }
+        return AvisoComunitario(id, tipo, lat, lon, criado, confirmado, p("sim")?.intOrNull ?: 0, p("nao")?.intOrNull ?: 0, meu, rumo)
     }
 
     companion object {

@@ -91,6 +91,21 @@ Precisa de navegação com rota. Use um aviso de blitz a poucos metros da rota e
 - [ ] 10.8 Nunca há **pino duplicado** no mapa, nem um pino de perigo fixo sobre o de aviso, ao navegar perto de um aviso.
 - [ ] 10.9 Limitação conhecida: com a tela apagada ou o mapa fora da tela o polling para; um aviso desmentido nesse tempo ainda pode ser falado até vencer. Anote se isso incomodar.
 
+## 10A. Rumo do aviso e pista oposta
+
+Precisa do servidor com o campo `rumo` (veja `docs/ROLE-POR-PERTO.md`). Use uma via de mão dupla (ou localização simulada com rumo).
+
+- [ ] 10A.1 A cria um aviso de blitz **andando a 10 km/h ou mais** no sentido norte. B navega com rota **no mesmo sentido** passando pelo aviso: a voz fala (800 e 300 m) e o cartão aparece.
+- [ ] 10A.2 B navega com rota pelo **sentido oposto** da mesma via: a voz **não** fala esse aviso e o cartão não o mostra (o pino continua no mapa).
+- [ ] 10A.3 A cria um aviso **parado** (ou abaixo de 10 km/h): ele vai sem rumo e fala para B nos **dois** sentidos, como antes.
+- [ ] 10A.4 Compatibilidade: com o servidor ainda sem o campo `rumo`, criar avisos continua funcionando (sem erro) e todos falam nos dois sentidos; um app antigo cria e vê avisos normalmente contra o servidor novo.
+
+## 10B. Busca pela rota
+
+- [ ] 10B.1 Navegue (ou simule) com uma rota que entra num quadrado de 1° vizinho entre ~20 e 30 km à frente (perto de uma divisa de latitude ou longitude inteira). Com um aviso criado por B logo depois da divisa, ele aparece no mapa e no cartão **antes** de você chegar a 20 km dele (em até ~1 minuto depois que o ponto da rota fica a 30 km à frente).
+- [ ] 10B.2 Sem rota (mapa livre), o mesmo aviso só aparece ao chegar a ~20 km dele, como antes.
+- [ ] 10B.3 Com o mapa fora da tela e sem navegação, nenhuma busca acontece (o polling de 60 s continua só com o mapa visível ou a navegação ativa).
+
 ## 11. Layout em retrato
 
 - [ ] 11.1 Mapa livre: **Avisar** embaixo à direita, acima do cartão de baixo ("Pronto para rodar"), sem cobrir a coluna de botões do topo (postos, trânsito, rolê, localização); com pouca altura a coluna mostra menos botões e o "mais" em vez de colidir com ele.

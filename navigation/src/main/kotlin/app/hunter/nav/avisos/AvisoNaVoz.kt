@@ -16,8 +16,9 @@ fun TipoAviso.comoPerigo(): Perigo = when (this) {
 fun Perigo.tipoAviso(): TipoAviso? = TipoAviso.entries.firstOrNull { it.comoPerigo() == this }
 
 /**
- * Ponto para a voz e o cartão: id estável "a:<id>" (não colide com "n123"/"w123" do OpenStreetMap), sem direção, com o
- * instante em que vence ([validoAteMs]): o monitor descarta o vencido na hora de falar.
+ * Ponto para a voz e o cartão: id estável "a:<id>" (não colide com "n123"/"w123" do OpenStreetMap), com o instante em que
+ * vence ([validoAteMs]): o monitor descarta o vencido na hora de falar. O [AvisoComunitario.rumo] (se veio) vira a direção:
+ * na rota, só fala para quem anda a menos de 90° dele ([app.hunter.nav.perigos.PerigosAdiante.vale]); sem rumo, vale nos dois sentidos.
  */
 fun AvisoComunitario.comoPerigoPonto(): PerigoPonto =
-    PerigoPonto(id = "a:$id", tipo = tipo.comoPerigo(), lat = lat, lon = lon, validoAteMs = validoAteMs())
+    PerigoPonto(id = "a:$id", tipo = tipo.comoPerigo(), lat = lat, lon = lon, direcaoGraus = rumo?.toDouble(), validoAteMs = validoAteMs())

@@ -38,8 +38,16 @@ sealed interface NearbyUiState {
     /** Ligado, ainda sem conexão ou sem a primeira lista. */
     data object Ligando : NearbyUiState
 
-    /** Procurando; [vizinhos] só têm a posição aproximada e as escolhas, nunca quem são; [propostas] estão abertas por perto. */
-    data class Procurando(val vizinhos: List<Vizinho>, val propostas: List<Proposta> = emptyList()) : NearbyUiState
+    /**
+     * Procurando; [vizinhos] só têm a posição aproximada e as escolhas, nunca quem são; [propostas] estão abertas por perto.
+     * [encontroInvisivel]: ficou invisível durante um encontro, que segue até acabar; a busca está parada (listas vazias)
+     * e a tela diz isso em vez de "Procurando".
+     */
+    data class Procurando(
+        val vizinhos: List<Vizinho>,
+        val propostas: List<Proposta> = emptyList(),
+        val encontroInvisivel: Boolean = false,
+    ) : NearbyUiState
 
     data class Indisponivel(val mensagem: String) : NearbyUiState
 }
@@ -1044,6 +1052,8 @@ class NearbyViewModel(
         }
         _estado.value = when {
             indisponivel -> NearbyUiState.Indisponivel(NEARBY_INDISPONIVEL_TEXTO)
+            // Invisível no meio do encontro: não procura mais (a lista pararia velha); a tela mostra o encontro.
+            pararAoFimDoEncontro -> NearbyUiState.Procurando(emptyList(), emptyList(), encontroInvisivel = true)
             !conectou -> NearbyUiState.Ligando
             else -> NearbyUiState.Procurando(state.vizinhos.filter { it.sessao !in bloqueadas }, state.propostas.filter { state.encontro == null || it.id != encId })
         }
@@ -1096,12 +1106,18 @@ class NearbyViewModel(
             if (coletando && !pararJaManda) for (c in cells) enviarVisivel(c, false)
             if (pref != null) {
                 // Num encontro em andamento a pessoa continua nele até acabar; sem encontro, a busca para já.
-                if (state.encontro != null) pararAoFimDoEncontro = true else parar(null)
+                if (state.encontro != null) {
+                    pararAoFimDoEncontro = true
+                    refresh()
+                } else {
+                    parar(null)
+                }
             }
             reconciliar()
         } else {
             pararAoFimDoEncontro = false // voltou a aparecer: a busca segue depois do encontro
             if (pref != null) {
+                refresh()
                 // `publicar` refaz `visivel:true` + `procurar` em todos os quadrados abertos (o servidor aceita
                 // `procurar` também durante o encontro).
                 needProcurar = true

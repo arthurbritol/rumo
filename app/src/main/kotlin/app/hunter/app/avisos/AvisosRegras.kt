@@ -37,6 +37,19 @@ fun centroDosAvisos(
 ): Pair<Double, Double>? =
     if (navegando || follow) live else centroTela ?: live
 
+/** Abaixo disto (10 km/h) o rumo do GPS não é confiável: o aviso vai sem rumo. */
+const val VELOCIDADE_MIN_RUMO_MPS = 10.0f / 3.6f
+
+/**
+ * Rumo (0..359) que vai com o aviso novo: o do aparelho, só andando a 10 km/h ou mais; senão null (o campo é omitido e o
+ * aviso vale nos dois sentidos). O servidor arredonda para múltiplos de 10.
+ */
+fun rumoParaEnviar(rumoGraus: Float?, velocidadeMps: Float?): Int? {
+    if (rumoGraus == null || velocidadeMps == null || !rumoGraus.isFinite()) return null
+    if (velocidadeMps < VELOCIDADE_MIN_RUMO_MPS) return null
+    return ((Math.round(rumoGraus) % 360) + 360) % 360
+}
+
 /** Verdadeiro só com a posição do aparelho conhecida e a menos de 2 km do aviso. */
 fun podeVotar(distanciaM: Double?): Boolean = distanciaM != null && distanciaM < RAIO_VOTO_M
 

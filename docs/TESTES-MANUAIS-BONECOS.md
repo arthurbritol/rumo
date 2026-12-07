@@ -73,7 +73,7 @@ Preparação:
 - [ ] 8.2 Quando o encontro acaba, a busca de A para sozinha e o cartão de fim (com quem estava, para bloquear/denunciar) aparece.
 - [ ] 8.3 Voltar a ficar visível no meio do encontro: quando ele termina, a busca de A **continua**.
 - [ ] 8.4 Uma proposta de A ainda sem participantes é cancelada ao ficar invisível.
-- [ ] 8.5 Nota de comportamento conhecido: com A invisível no encontro o estado do rolê pode continuar mostrando "Procurando" na tela, sem atualizar a lista, até o fim do encontro. Anote como ficou.
+- [ ] 8.5 Com A invisível no encontro, a faixa do rolê no topo do mapa e a folha "Procurando rolê" mostram **"Encontro em andamento. Você está invisível no mapa."** (sem a contagem de pessoas, sem as motos de quem procura e sem propostas) até o fim do encontro; a folha não mostra a dica de segurar o dedo no mapa. Voltando a ficar visível no meio do encontro, o texto volta a "Procurando rolê · ...".
 
 ## 9. Aparência: tema claro e escuro
 
@@ -89,7 +89,7 @@ Preparação:
 - [ ] 10.2 A seta aponta para onde a pessoa anda (confira com um aparelho andando para norte, leste, sul, oeste) e continua certa quando você gira o mapa (rotação em relação ao mapa, não à tela).
 - [ ] 10.3 **Seta para cima (norte)**: a seta tem contorno e fica à frente do boneco; confira que está **legível apontando para cima** (no mockup original ela ficava escondida atrás do corpo; foi corrigido pondo a seta acima do boneco e com contorno, mas não foi visto em tela). Teste no tema claro e no escuro.
 - [ ] 10.4 **Na navegação** (mapa inclinado): a seta fica deitada no chão sem distorcer demais e continua legível apontando para cima; o boneco continua de frente.
-- [ ] 10.5 Dois bonecos sobrepostos: a seta de um pode ficar sob o corpo do outro (limitação conhecida); anote se atrapalha.
+- [ ] 10.5 Dois bonecos sobrepostos: as setas ficam numa camada acima de todos os bonecos, então a seta de um nunca some sob o corpo do outro; anote se a sobreposição atrapalha a leitura.
 - [ ] 10.6 Sem rumo (participante de encontro) o boneco aparece sem seta, não apontando para o norte.
 - [ ] 10.7 **Animação**: quando a lista chega, os bonecos **andam** da posição antiga até a nova em ~2 s, sem pulo; quem chega aparece no lugar, quem sai some na hora. Anote se a fluidez está boa a ~15 quadros/s e se o mapa fica pesado (medição, cenário 17).
 

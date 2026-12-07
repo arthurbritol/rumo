@@ -258,6 +258,10 @@ class NearbyBonecosViewModelTest {
         assertIs<EncontroUiState.Ativo>(r.vm.encontro.value)
         r.vm.alternarInvisivel()
         assertIs<EncontroUiState.Ativo>(r.vm.encontro.value) // continua no encontro
+        // A tela do rolê deixa de dizer "Procurando" com a lista parada: mostra o encontro com o invisível.
+        assertEquals(NearbyUiState.Procurando(emptyList(), encontroInvisivel = true), r.vm.estado.value)
+        r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", ServerMessage.Vizinhos(listOf(boneco("z")))))
+        assertEquals(NearbyUiState.Procurando(emptyList(), encontroInvisivel = true), r.vm.estado.value)
         assertTrue(r.link.sent.none { it.first == ClientMessage.Cancelar })
         assertTrue(r.vm.estado.value !is NearbyUiState.Desligado)
         assertEquals(0, r.link.disconnects)
@@ -270,6 +274,26 @@ class NearbyBonecosViewModelTest {
         assertEquals(NearbyUiState.Desligado(), r.vm.estado.value)
         assertEquals(EncontroUiState.Encerrado(MotivoFim.CHEGARAM), r.vm.encontro.value)
         assertEquals(0, r.link.disconnects)
+    }
+
+    @Test
+    fun `voltar a aparecer durante o encontro tira o aviso de invisivel`() = runTest {
+        val r = rig()
+        r.abrirCentro()
+        r.vm.ligar(pref)
+        r.vm.proporPonto(-20.6, -40.5, 2)
+        val enc = ServerMessage.Encontro(
+            "0123456789abcdef", Ponto(-20.6, -40.5), 0, "eu1",
+            listOf(
+                Participante("eu1", null, null, false, null, null, false),
+                Participante("outro1", null, null, false, null, null, false),
+            ),
+        )
+        r.link.eventFlow.tryEmit(NearbyEvent("-21:-41", enc))
+        r.vm.alternarInvisivel()
+        assertEquals(true, (r.vm.estado.value as NearbyUiState.Procurando).encontroInvisivel)
+        r.vm.alternarInvisivel()
+        assertEquals(false, (r.vm.estado.value as NearbyUiState.Procurando).encontroInvisivel)
     }
 
     @Test

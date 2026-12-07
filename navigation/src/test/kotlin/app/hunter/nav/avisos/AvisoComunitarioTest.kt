@@ -1,5 +1,9 @@
 package app.hunter.nav.avisos
 
+import app.hunter.nav.LatLon
+import app.hunter.nav.Maneuver
+import app.hunter.nav.Route
+import app.hunter.nav.RouteProfile
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -61,5 +65,71 @@ class AvisoComunitarioTest {
 
     @Test fun quadradosNuncaPassamDeQuatro() {
         assertTrue(quadradosParaBusca(-20.0, -40.0, 500.0).size <= 4)
+    }
+
+    // ---------- busca pela rota (A1) ----------
+
+    @Test fun semRotaOrdemDeSempre() {
+        assertEquals(
+            listOf("-21:-41", "-21:-40", "-20:-41", "-20:-40"),
+            quadradosParaBusca(-20.1, -40.1, 20.0, rotaAdiante = emptyList()),
+        )
+    }
+
+    @Test fun rotaAdianteEntraLogoDepoisDoQuadradoDoAparelho() {
+        // Indo para o norte: cruza a divisa -20 a ~11 km; esse quadrado sobe para logo depois do do aparelho.
+        val rota = (0..30).map { LatLon(-20.1 + it * 0.009, -40.1) }
+        assertEquals(
+            listOf("-21:-41", "-20:-41", "-21:-40", "-20:-40"),
+            quadradosParaBusca(-20.1, -40.1, 20.0, rota),
+        )
+    }
+
+    @Test fun rotaAdianteAcrescentaQuadradoForaDoRaio() {
+        // Aparelho a ~21 km da divisa leste (fora dos 20 km): sem rota um quadrado só; a rota para o leste traz o vizinho.
+        assertEquals(listOf("-21:-41"), quadradosParaBusca(-20.5, -40.2, 20.0))
+        val rota = (0..30).map { LatLon(-20.5, -40.2 + it * 0.0096) }
+        assertEquals(listOf("-21:-41", "-21:-40"), quadradosParaBusca(-20.5, -40.2, 20.0, rota))
+    }
+
+    @Test fun rotaNuncaPassaDeQuatroEPriorizaOsPrimeirosDaRota() {
+        val rota = listOf(
+            LatLon(-20.5, -40.5), LatLon(-19.5, -40.5), LatLon(-18.5, -40.5), LatLon(-17.5, -40.5), LatLon(-16.5, -40.5),
+        )
+        assertEquals(listOf("-21:-41", "-20:-41", "-19:-41", "-18:-41"), quadradosParaBusca(-20.5, -40.5, 1.0, rota))
+    }
+
+    private fun rotaNorte(km: Int): Route {
+        // vértices a cada 5 km para o norte, a partir de (-20.5, -40.5)
+        val passo = 5_000.0 / 111_194.9
+        val shape = (0..km / 5).map { LatLon(-20.5 + it * passo, -40.5) }
+        val ms = listOf(Maneuver(1, "Siga", "Siga.", null, km * 1000.0, 600.0, 0, shape.lastIndex, null))
+        return Route(shape, ms, km * 1000.0, 600.0, false, false, RouteProfile.FASTEST)
+    }
+
+    @Test fun pontosDaRotaAdianteVaoAte30kmComPassoDeAte1km() {
+        val rota = rotaNorte(100)
+        val pts = pontosDaRotaAdiante(rota, 10_000.0)
+        assertTrue(pts.size in 31..40, "${pts.size}")
+        // começa onde o aparelho está e para em ~40 km do início (10 + 30)
+        assertEquals(-20.5 + 10_000.0 / 111_194.9, pts.first().lat, 1e-6)
+        assertEquals(-20.5 + 40_000.0 / 111_194.9, pts.last().lat, 1e-6)
+        for (i in 1 until pts.size) {
+            val d = (pts[i].lat - pts[i - 1].lat) * 111_194.9
+            assertTrue(d > 0.0 && d <= 1_000.0 + 1e-6, "passo $d")
+        }
+    }
+
+    @Test fun pontosDaRotaAdiantePertoDoFimParamNoFim() {
+        val rota = rotaNorte(20)
+        val pts = pontosDaRotaAdiante(rota, 15_000.0)
+        assertEquals(rota.shape.last().lat, pts.last().lat, 1e-9)
+        assertTrue(pts.size in 5..7)
+        assertTrue(pontosDaRotaAdiante(rota, 25_000.0).size <= 1)
+    }
+
+    @Test fun rumoAusenteENulo() {
+        assertNull(aviso(TipoAviso.BLITZ, 0L).rumo)
+        assertEquals(90, aviso(TipoAviso.BLITZ, 0L).copy(rumo = 90).rumo)
     }
 }

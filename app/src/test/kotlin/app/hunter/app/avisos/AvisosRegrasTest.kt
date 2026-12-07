@@ -84,4 +84,15 @@ class AvisosRegrasTest {
         assertEquals("Muitos avisos seguidos. Tente de novo em 45 s", textoEspera(45))
         assertEquals("Muitos avisos seguidos. Tente de novo em 2 min", textoEspera(90))
     }
+
+    @Test
+    fun `rumo do aviso so vai andando a 10 kmh ou mais`() {
+        assertNull(rumoParaEnviar(rumoGraus = 90f, velocidadeMps = null))
+        assertNull(rumoParaEnviar(rumoGraus = null, velocidadeMps = 20f))
+        assertNull(rumoParaEnviar(rumoGraus = 90f, velocidadeMps = 2.7f)) // 9,7 km/h
+        assertEquals(90, rumoParaEnviar(rumoGraus = 90f, velocidadeMps = 2.8f)) // 10,1 km/h
+        assertEquals(0, rumoParaEnviar(rumoGraus = 359.7f, velocidadeMps = 20f))
+        assertEquals(271, rumoParaEnviar(rumoGraus = -89.4f, velocidadeMps = 20f))
+        assertNull(rumoParaEnviar(rumoGraus = Float.NaN, velocidadeMps = 20f))
+    }
 }

@@ -6,6 +6,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.hunter.app.BuildConfig
 import app.hunter.app.HunterApp
+import app.hunter.nav.LatLon
 import app.hunter.nav.avisos.AvisoComunitario
 import app.hunter.nav.avisos.TipoAviso
 import app.hunter.nav.avisos.Voto
@@ -78,8 +79,15 @@ class AvisosViewModel(
     /** Agora (ms) do relógio do ViewModel; a tela usa para "há N min" e o anel de antigo. */
     fun agoraMs(): Long = clock()
 
-    /** Busca já e depois a cada [intervaloMs] em volta de [centro] (lat, lon); substitui um polling anterior. */
-    fun iniciarPolling(centro: () -> Pair<Double, Double>?) {
+    /** Busca só no raio em volta de [centro] (sem rota). */
+    fun iniciarPolling(centro: () -> Pair<Double, Double>?) = iniciarPolling(centro) { emptyList() }
+
+    /**
+     * Busca já e depois a cada [intervaloMs] em volta de [centro] (lat, lon); substitui um polling anterior.
+     * [rotaAdiante]: pontos da rota à frente (navegando, ver `pontosDaRotaAdiante`); os quadrados deles também entram,
+     * sempre no máximo 4 por rodada. Vazio = só o raio em volta do centro.
+     */
+    fun iniciarPolling(centro: () -> Pair<Double, Double>?, rotaAdiante: () -> List<LatLon>) {
         polling?.cancel()
         polling = scope.launch {
             while (isActive) {
@@ -88,7 +96,7 @@ class AvisosViewModel(
                     delay(semPosicaoMs)
                     continue
                 }
-                buscar(c.first, c.second)
+                buscar(c.first, c.second, rotaAdiante())
                 delay(intervaloMs)
             }
         }
@@ -109,8 +117,8 @@ class AvisosViewModel(
         publicar()
     }
 
-    private suspend fun buscar(lat: Double, lon: Double) {
-        val cells = quadradosParaBusca(lat, lon, raioKm)
+    private suspend fun buscar(lat: Double, lon: Double, rota: List<LatLon>) {
+        val cells = quadradosParaBusca(lat, lon, raioKm, rota)
         var falhou = false
         for (cell in cells) {
             val r = try {
@@ -137,13 +145,14 @@ class AvisosViewModel(
         publicar()
     }
 
-    fun avisar(tipo: TipoAviso, lat: Double, lon: Double) {
+    /** [rumo]: o do aparelho andando (ver [rumoParaEnviar]); null manda o aviso sem rumo. */
+    fun avisar(tipo: TipoAviso, lat: Double, lon: Double, rumo: Int? = null) {
         if (_enviando.value) return
         val minha = geracao
         scope.launch {
             _enviando.value = true
             try {
-                val r = escrever { api.criar(tipo, lat, lon) }
+                val r = escrever { api.criar(tipo, lat, lon, rumo) }
                 if (minha != geracao) return@launch
                 when (r) {
                     is ResultadoEscrita.Ok -> {

@@ -47,7 +47,7 @@ import app.hunter.app.nearby.distEtaTexto
 import app.hunter.app.nearby.ocupacao
 import app.hunter.app.nearby.textoDoFim
 import app.hunter.app.nearby.vagasLivresTexto
-import app.hunter.app.nearby.faixaProcurando
+import app.hunter.app.nearby.textoRole
 import app.hunter.app.nearby.rotulo
 import app.hunter.app.nearby.tituloDoBoneco
 import app.hunter.nearby.Distancia
@@ -121,8 +121,8 @@ fun NearbySheet(
                 is NearbyUiState.Indisponivel -> StatusText(estado.mensagem)
                 NearbyUiState.Ligando -> StatusText("Ligando…")
                 is NearbyUiState.Procurando -> {
-                    StatusText(faixaProcurando(estado.vizinhos.size))
-                    Text(
+                    StatusText(textoRole(estado))
+                    if (!estado.encontroInvisivel) Text(
                         "Para propor um encontro, segure o dedo no mapa no ponto escolhido.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -160,7 +160,7 @@ fun NearbyStrip(estado: NearbyUiState, onClick: () -> Unit, modifier: Modifier =
     val text = when (estado) {
         is NearbyUiState.Desligado -> return
         NearbyUiState.Ligando -> "Procurando rolê · ligando…"
-        is NearbyUiState.Procurando -> faixaProcurando(estado.vizinhos.size)
+        is NearbyUiState.Procurando -> textoRole(estado)
         is NearbyUiState.Indisponivel -> estado.mensagem
     }
     val aviso = estado is NearbyUiState.Indisponivel

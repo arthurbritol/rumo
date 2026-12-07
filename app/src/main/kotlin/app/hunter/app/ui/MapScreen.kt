@@ -258,6 +258,12 @@ fun MapScreen(
         navegando = nav.active, follow = follow, live = live?.let { it.latitude to it.longitude }, centroTela = centroDaCaixa,
     )
     val centroAvisosRef = androidx.compose.runtime.rememberUpdatedState(centroAvisos)
+    // Navegando com rota: os quadrados da rota à frente (até 30 km) também entram na busca (no máximo 4 por rodada).
+    val rotaAvisosRef = androidx.compose.runtime.rememberUpdatedState {
+        val r = nav.route
+        val pr = nav.progress
+        if (nav.active && r != null && pr != null) app.hunter.nav.avisos.pontosDaRotaAdiante(r, pr.alongM) else emptyList()
+    }
     var nonce by remember { mutableIntStateOf(0) }
     var locationOk by remember { mutableStateOf(false) }
     var editingFuelStation by remember { mutableStateOf<ResolvedFuelStation?>(null) }
@@ -332,7 +338,7 @@ fun MapScreen(
             avisosVm.parar()
             onDispose {}
         } else {
-            val iniciar = { avisosVm.iniciarPolling { centroAvisosRef.value } }
+            val iniciar = { avisosVm.iniciarPolling({ centroAvisosRef.value }, { rotaAvisosRef.value() }) }
             val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
                 when (e) {
                     androidx.lifecycle.Lifecycle.Event.ON_START -> iniciar()
@@ -1211,7 +1217,7 @@ fun MapScreen(
                 onEscolher = { tipo ->
                     showAvisarSheet = false
                     val p = live
-                    if (p == null) avisoSemPosicao(context) else avisosVm.avisar(tipo, p.latitude, p.longitude)
+                    if (p == null) avisoSemPosicao(context) else avisosVm.avisar(tipo, p.latitude, p.longitude, app.hunter.app.avisos.rumoParaEnviar(p.bearingDeg, p.speedMps))
                 },
                 onDismiss = { showAvisarSheet = false },
             )

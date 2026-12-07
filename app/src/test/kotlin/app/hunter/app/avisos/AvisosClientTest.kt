@@ -152,4 +152,23 @@ class AvisosClientTest {
         assertIs<ResultadoEscrita.Falha>(c.criar(TipoAviso.BLITZ, -20.5, -40.5))
         assertIs<ResultadoEscrita.Falha>(c.votar(id, Voto.SIM, -20.5, -40.5))
     }
+
+    @Test fun criarComRumoMandaOCampoESemRumoNao(): Unit = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"aviso":$avisoJson}"""))
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"aviso":$avisoJson}"""))
+        client().criar(TipoAviso.BLITZ, -20.5, -40.5, rumo = 90)
+        client().criar(TipoAviso.BLITZ, -20.5, -40.5)
+        assertTrue(server.takeRequest().body.readUtf8().contains("\"rumo\":90"))
+        assertFalse(server.takeRequest().body.readUtf8().contains("rumo"))
+    }
+
+    @Test fun rumoDoAvisoOpcional(): Unit = runBlocking {
+        val comRumo = avisoJson.replace("\"extra\":1", "\"rumo\":270")
+        val rumoNulo = avisoJson.replace("\"extra\":1", "\"rumo\":null")
+        val rumoInvalido = avisoJson.replace("\"extra\":1", "\"rumo\":400")
+        server.enqueue(MockResponse().setBody("""{"avisos":[$comRumo,$rumoNulo,$avisoJson,$rumoInvalido]}"""))
+        val r = client().listar("-21:-41")
+        assertIs<ResultadoLista.Novo>(r)
+        assertEquals(listOf(270, null, null, null), r.avisos.map { it.rumo })
+    }
 }

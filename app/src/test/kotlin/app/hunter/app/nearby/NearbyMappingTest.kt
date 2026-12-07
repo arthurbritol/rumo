@@ -28,6 +28,15 @@ class NearbyMappingTest {
     }
 
     @Test
+    fun `texto do role com encontro e invisivel`() {
+        assertEquals("Procurando rolê · ninguém por perto ainda", textoRole(NearbyUiState.Procurando(emptyList())))
+        assertEquals(
+            "Encontro em andamento. Você está invisível no mapa.",
+            textoRole(NearbyUiState.Procurando(emptyList(), encontroInvisivel = true)),
+        )
+    }
+
+    @Test
     fun `distancia aproximada arredonda e usa virgula`() {
         // 0,011° de latitude ~ 1,22 km
         assertEquals("a 1,2 km", distanciaAproximada(-20.0, -40.0, viz(lat = -20.011)))

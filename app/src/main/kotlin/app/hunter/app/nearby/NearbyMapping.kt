@@ -126,6 +126,12 @@ fun pessoasPorPerto(n: Int): String = when {
 /** Texto da faixa no mapa. */
 fun faixaProcurando(n: Int): String = "Procurando rolê · ${pessoasPorPerto(n)}"
 
+const val NEARBY_ENCONTRO_INVISIVEL = "Encontro em andamento. Você está invisível no mapa."
+
+/** Texto da faixa e da folha do rolê: "Procurando rolê · N pessoas" ou, invisível durante um encontro, que o encontro segue. */
+fun textoRole(estado: NearbyUiState.Procurando): String =
+    if (estado.encontroInvisivel) NEARBY_ENCONTRO_INVISIVEL else faixaProcurando(estado.vizinhos.size)
+
 /**
  * Distância arredondada até a posição aproximada de quem está por perto: "a 1,2 km", "a 12 km". A posição já
  * vem com desvio do servidor, então abaixo de 1 km não finge precisão.

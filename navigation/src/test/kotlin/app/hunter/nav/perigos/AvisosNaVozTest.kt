@@ -182,4 +182,43 @@ class AvisosNaVozTest {
         val ps = listOf(perigo("r", 100.0), aviso("x", TipoAviso.BLITZ, 100.0).comoPerigoPonto())
         assertEquals(listOf("r"), PerigosNoMapa.selecionar(ps, CategoriaPerigo.values().toSet(), 0.0, 0.0).map { it.id })
     }
+
+    // ---------- rumo do aviso (A2) ----------
+
+    private fun comRumo(rumo: Int?) =
+        AvisoComunitario("r", TipoAviso.BLITZ, 20.0 / M, 1_300.0 / M, 0L, 0L, 1, 0, null, rumo = rumo).comoPerigoPonto()
+
+    private fun adianteNaRotaLeste(p: PerigoPonto) = PerigosAdiante.adiante(ll(1_000.0), 90.0, 15.0, rota, 1_000.0, listOf(p))
+
+    @Test fun `aviso com rumo do mesmo sentido da rota vale`() {
+        assertEquals(1, adianteNaRotaLeste(comRumo(90)).size)
+        assertEquals(1, adianteNaRotaLeste(comRumo(10)).size) // 80 graus
+        assertEquals(1, adianteNaRotaLeste(comRumo(170)).size) // 80 graus
+    }
+
+    @Test fun `aviso com rumo da pista oposta nao vale`() {
+        assertTrue(adianteNaRotaLeste(comRumo(270)).isEmpty())
+        assertTrue(adianteNaRotaLeste(comRumo(0)).isEmpty()) // 90 graus exatos: não fala
+        assertTrue(adianteNaRotaLeste(comRumo(180)).isEmpty())
+    }
+
+    @Test fun `aviso sem rumo fala como antes`() {
+        val p = comRumo(null)
+        assertNull(p.direcaoGraus)
+        assertEquals(1, adianteNaRotaLeste(p).size)
+    }
+
+    @Test fun `rumo do aviso vira direcao do ponto`() {
+        assertEquals(270.0, comRumo(270).direcaoGraus)
+    }
+
+    @Test fun `monitor nao fala aviso da pista oposta`() {
+        val oposto = listOf(AvisoComunitario("o", TipoAviso.ACIDENTE, 10.0 / M, 1_400.0 / M, 0L, 0L, 1, 0, null, rumo = 270).comoPerigoPonto())
+        val m = PerigoMonitor(
+            repo = null, categorias = { CategoriaPerigo.padrao() }, publicar = { publicados += it }, agora = { t },
+            perigos = { emptyList() }, comunidade = { oposto },
+        )
+        assertTrue(m.onPoint(ponto(910.0), navegando(910.0)).isEmpty())
+        assertNull(publicados.last())
+    }
 }

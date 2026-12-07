@@ -26,7 +26,8 @@ data class AlvoPerigo(
  * Sem rota (modo livre/gravando): os dentro de [LIVRE_ALCANCE_M] e a ±[LIVRE_ANGULO]º do rumo, só com velocidade
  * acima de [VELOCIDADE_MIN_MPS]. O perigo que já era o alvo ([alvoAtualId]) tem folga maior (histerese) para não piscar.
  * Perigo cuja `direction` aponta para o outro sentido (ou câmera cruzando a via) é ignorado.
- * Avisos da comunidade ([CategoriaPerigo.COMUNIDADE]) só valem com rota: a até [ROTA_DESVIO_COMUNIDADE_M] do traçado à frente.
+ * Avisos da comunidade ([CategoriaPerigo.COMUNIDADE]) só valem com rota: a até [ROTA_DESVIO_COMUNIDADE_M] do traçado à frente e,
+ * se o aviso trouxe o rumo de quem avisou, com o sentido do traçado a menos de 90° dele.
  */
 object PerigosAdiante {
     const val ROTA_ALCANCE_M = 1500.0
@@ -52,6 +53,8 @@ object PerigosAdiante {
     private const val EIXO_MAX_DIF = 60.0
     /** Ponto com [PerigoPonto.sentido] (Pardal): só vale se o rumo de quem anda está a até 60º do rumo fiscalizado. */
     const val SENTIDO_PARDAL_MAX_DIF = 60.0
+    /** Aviso da comunidade com rumo: quem anda a 90° ou mais do rumo de quem avisou está na outra pista (ou outra via). */
+    const val SENTIDO_COMUNIDADE_MAX_DIF = 90.0
     /** Radar de trecho: o sentido pode ser o rumo médio entrada→fim (não o da via no ponto), então a folga é maior. */
     const val SENTIDO_TRECHO_MAX_DIF = 100.0
 
@@ -195,11 +198,15 @@ object PerigosAdiante {
         return difAngular(rumoGraus, rumoAoPerigo) > 90.0
     }
 
-    /** O perigo vale para quem anda com [rumoViaGraus]? Sem `direction` ou sem rumo, vale (ambos os sentidos). */
+    /**
+     * O perigo vale para quem anda com [rumoViaGraus]? Sem `direction` ou sem rumo, vale (ambos os sentidos).
+     * Aviso da comunidade com rumo de quem avisou: só vale a menos de [SENTIDO_COMUNIDADE_MAX_DIF] dele (pista oposta não fala).
+     */
     fun vale(p: PerigoPonto, rumoViaGraus: Double?): Boolean {
         val dir = p.direcaoGraus ?: return true
         val rumo = rumoViaGraus ?: return true
         val dif = difAngular(rumo, dir)
+        if (p.tipo.categoria == CategoriaPerigo.COMUNIDADE) return dif < SENTIDO_COMUNIDADE_MAX_DIF
         if (p.sentido) return dif <= (if (p.tipo == Perigo.RADAR_DE_TRECHO) SENTIDO_TRECHO_MAX_DIF else SENTIDO_PARDAL_MAX_DIF)
         return if (p.tipo.soEixo) min(dif, 180.0 - dif) <= EIXO_MAX_DIF else dif <= SENTIDO_MAX_DIF
     }

@@ -21,6 +21,7 @@ private class FakeAvisosApi : AvisosApi {
     val pedidos = mutableListOf<Pair<String, String?>>()
     var escrita: ResultadoEscrita = ResultadoEscrita.Falha("sem_rede")
     val criados = mutableListOf<TipoAviso>()
+    val rumos = mutableListOf<Int?>()
     val votos = mutableListOf<Pair<String, Voto>>()
     /** Se não nulo, criar/votar esperam por ele (escrita "em andamento"). */
     var portao: CompletableDeferred<Unit>? = null
@@ -30,8 +31,9 @@ private class FakeAvisosApi : AvisosApi {
         return listas.removeFirstOrNull() ?: padraoLista
     }
 
-    override suspend fun criar(tipo: TipoAviso, lat: Double, lon: Double): ResultadoEscrita {
+    override suspend fun criar(tipo: TipoAviso, lat: Double, lon: Double, rumo: Int?): ResultadoEscrita {
         criados += tipo
+        rumos += rumo
         portao?.await()
         return escrita
     }
@@ -314,5 +316,33 @@ class AvisosViewModelTest {
         assertEquals(4, etags.size)
         assertEquals("\"$cell\"", etags[cell])
         (quatro - cell).forEach { assertEquals(null, etags[it]) }
+    }
+
+    @Test
+    fun `avisar repassa o rumo e sem rumo manda nulo`() = runTest {
+        val r = rig()
+        r.api.escrita = ResultadoEscrita.Ok(aviso("n"), removido = false, existente = false)
+        r.vm.avisar(TipoAviso.BLITZ, lat, lon, rumo = 180)
+        r.vm.avisar(TipoAviso.BLITZ, lat, lon)
+        assertEquals(listOf<Int?>(180, null), r.api.rumos)
+    }
+
+    @Test
+    fun `navegando com rota pede tambem os quadrados da rota a frente`() = runTest {
+        val r = rig()
+        // Meio do quadrado -24:-47, rota para o norte que entra em -23:-47 (fora do raio de 20 km).
+        val rota = listOf(app.hunter.nav.LatLon(-23.5, -46.5), app.hunter.nav.LatLon(-23.2, -46.5), app.hunter.nav.LatLon(-22.9, -46.5))
+        var naRota = true
+        r.vm.iniciarPolling({ lat to lon }, { if (naRota) rota else emptyList() })
+        try {
+            assertEquals(listOf(cell, "-23:-47"), r.api.pedidos.map { it.first })
+            // Sem rota (navegação acabou): volta só ao raio em volta do aparelho.
+            naRota = false
+            r.api.pedidos.clear()
+            advanceTimeBy(60_001)
+            assertEquals(listOf(cell), r.api.pedidos.map { it.first })
+        } finally {
+            r.vm.parar()
+        }
     }
 }
