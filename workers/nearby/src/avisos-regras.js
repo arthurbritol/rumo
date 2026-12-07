@@ -50,6 +50,16 @@ const arredRumo = (r) => {
   return v === null ? null : (Math.round(v / 10) * 10) % 360;
 };
 
+// Dois avisos são do mesmo sentido (podem ser duplicata) se algum não tem rumo ou se o ângulo
+// entre os rumos é menor que 90°. Pista oposta não confirma o aviso do outro sentido.
+export function mesmoSentido(r1, r2) {
+  const a = rumoValido(r1);
+  const b = rumoValido(r2);
+  if (a === null || b === null) return true;
+  const d = Math.abs(a - b) % 360;
+  return Math.min(d, 360 - d) < 90;
+}
+
 // Corpo do POST /avisos. Nunca lança. `rumo` nunca é motivo de erro.
 export function validarCriacao(corpo) {
   if (!ehObjeto(corpo)) return { ok: false, erro: "mensagem_invalida" };

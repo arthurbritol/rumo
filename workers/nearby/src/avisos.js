@@ -6,7 +6,8 @@
 //
 //   GET  /lista   [If-None-Match] -> 200 {avisos:[visao...]} + ETag | 304
 //   POST /criar   {tipo,lat,lon,rumo?} -> 201 {aviso} | 200 {aviso, existente:true} (duplicata virou voto "sim";
-//                                   o rumo de quem confirmou não troca o do original)
+//                                   duplicata = mesmo tipo a 150 m e mesmo sentido; o rumo de quem
+//                                   confirmou não troca o do original)
 //                                   400 tipo_invalido|posicao_invalida|mensagem_invalida, 403 suspenso, 429 espera
 //   POST /voto    {id,voto,lat,lon} -> 200 {aviso} | 200 {removido:true} (6º "não"), 404 inexistente, 422 longe, 403,
 //                                   429 espera (cota de votos da Conta: 20 por minuto). Repetir o mesmo voto é
@@ -19,7 +20,7 @@
 // Aviso expirado nunca sai no /lista nem aceita voto, mesmo antes da varredura.
 
 import {
-  ativo, desmentido, registrarVoto, visao, votoDe, novoAviso, validarCriacao, validarVoto,
+  ativo, desmentido, mesmoSentido, registrarVoto, visao, votoDe, novoAviso, validarCriacao, validarVoto,
   ID_AVISO_RE, MAX_GUARDADOS, MAX_POR_CELULA, RAIO_DUPLICATA_M, RAIO_VOTO_M,
 } from "./avisos-regras.js";
 import { cellId, distanceM } from "./geo.js";
@@ -99,12 +100,13 @@ export class Avisos {
     return new Response(texto, { status: 200, headers: { ...headers, "content-type": "application/json" } });
   }
 
-  // Aviso ativo do mesmo tipo mais perto do ponto, até RAIO_DUPLICATA_M; ou null.
-  async duplicata(v, agora) {
+  // Aviso ativo do mesmo tipo e do mesmo sentido (mesmoSentido) mais perto do ponto, até
+  // RAIO_DUPLICATA_M; ou null. `lista` = avisos guardados já lidos.
+  duplicata(lista, v, agora) {
     let melhor = null;
     let dMelhor = Infinity;
-    for (const a of await this.todos()) {
-      if (a.tipo !== v.tipo || !ativo(a, agora)) continue;
+    for (const a of lista) {
+      if (a.tipo !== v.tipo || !ativo(a, agora) || !mesmoSentido(a.rumo, v.rumo)) continue;
       const d = distanceM(a, v);
       if (d <= RAIO_DUPLICATA_M && d < dMelhor) { melhor = a; dMelhor = d; }
     }
@@ -140,7 +142,7 @@ export class Avisos {
     if (susp) return json({ erro: "suspenso" }, 403);
 
     // Duplicata vira voto "sim": não gasta a cota de avisos, só a de votos (e nem essa se o "sim" já existia).
-    const dup = await this.duplicata(v, this.now());
+    const dup = this.duplicata(await this.todos(), v, this.now());
     if (dup) return this.votarNaDuplicata(dup, uid);
 
     const cota = await this.cota(uid, "/cota-aviso");
@@ -150,12 +152,13 @@ export class Avisos {
     // A chamada à Conta abriu espaço para outro pedido: confere a duplicata de novo antes de gravar.
     // Se só agora apareceu, vira o "sim" com a cota de avisos já gasta (não devolve nem gasta a de votos).
     const agora = this.now();
-    const dup2 = await this.duplicata(v, agora);
+    const lista = await this.todos(); // reaproveitada no teto do quadrado
+    const dup2 = this.duplicata(lista, v, agora);
     if (dup2) return this.confirmarDuplicata(dup2, uid);
 
     const id = `${cell}:${hex(crypto.getRandomValues(new Uint8Array(8)))}`;
     const aviso = novoAviso({ id, tipo: v.tipo, lat: v.lat, lon: v.lon, rumo: v.rumo, uid, agora });
-    await this.abrirEspaco(agora);
+    await this.abrirEspaco(lista, agora);
     await this.ctx.storage.put(PREFIXO + id, aviso);
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(agora + VARREDURA_MS);
     return json({ aviso: visao(aviso, uid) }, 201);
@@ -199,8 +202,8 @@ export class Avisos {
 
   // Quadrado cheio (MAX_GUARDADOS): apaga os mortos (vencidos/desmentidos) e, se ainda faltar, os ativos
   // de confirmadoEm mais antigo, até sobrar lugar para um aviso novo.
-  async abrirEspaco(agora) {
-    const todos = await this.todos();
+  // `todos` = a lista lida em criar() para a segunda conferência de duplicata (sem listar de novo).
+  async abrirEspaco(todos, agora) {
     if (todos.length < MAX_GUARDADOS) return;
     const mortos = [];
     const vivos = [];

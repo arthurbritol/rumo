@@ -621,7 +621,7 @@ test("rumo: criar devolve arredondado a 10 graus; GET e voto também; sem rumo o
 test("rumo: duplicata (voto sim a 150 m) não sobrescreve o rumo do original", async () => {
   const w = mundo();
   const a = await criarComRumo(w, "uid-ana", "acidente", P.lat, P.lon, 10);
-  const d = await criarComRumo(w, "uid-bia", "acidente", norte(100), P.lon, 200);
+  const d = await criarComRumo(w, "uid-bia", "acidente", norte(100), P.lon, 60);
   assert.equal(d.status, 200);
   assert.equal(d.json.existente, true);
   assert.equal(d.json.aviso.id, a.json.aviso.id);
@@ -649,4 +649,45 @@ test("rumo: aviso guardado antes do campo (sem rumo) sai com rumo null e aceita 
   const v = await w.votar("uid-bia", id, "nao", P.lat, P.lon);
   assert.equal(v.status, 200);
   assert.equal(v.json.aviso.rumo, null);
+});
+
+test("rumo: duplicata só no mesmo sentido; pista oposta a menos de 150 m cria aviso novo; sem rumo vira duplicata", async () => {
+  const w = mundo();
+  const a = await criarComRumo(w, "uid-ana", "blitz", P.lat, P.lon, 0);
+  // mesmo sentido (ângulo < 90): duplicata
+  const mesmo = await criarComRumo(w, "uid-bia", "blitz", norte(50), P.lon, 45);
+  assert.equal(mesmo.status, 200);
+  assert.equal(mesmo.json.aviso.id, a.json.aviso.id);
+  // pista oposta: aviso novo, com o próprio rumo
+  const oposto = await criarComRumo(w, "uid-caio", "blitz", norte(50), P.lon, 180);
+  assert.equal(oposto.status, 201);
+  assert.notEqual(oposto.json.aviso.id, a.json.aviso.id);
+  assert.equal(oposto.json.aviso.rumo, 180);
+  // ângulo de exatamente 90: não combina
+  const reto = await criarComRumo(w, "uid-davi", "blitz", norte(50), P.lon, 90);
+  assert.equal(reto.status, 201);
+  // sem rumo de quem avisa: vira duplicata (do mais perto)
+  const sem = await w.criar("uid-eva", "blitz", norte(50), P.lon);
+  assert.equal(sem.status, 200);
+  assert.equal(sem.json.existente, true);
+  // aviso sem rumo aceita confirmação de qualquer sentido
+  const b = await w.criar("uid-fabi", "buraco", -20.5, -40.5);
+  const c = await criarComRumo(w, "uid-gil", "buraco", -20.5, -40.5, 270);
+  assert.equal(c.json.aviso.id, b.json.aviso.id);
+  assert.equal(c.json.aviso.rumo, null);
+  // o oposto pega o duplicado do seu sentido
+  const op2 = await criarComRumo(w, "uid-hugo", "blitz", norte(60), P.lon, 200);
+  assert.equal(op2.status, 200);
+  assert.equal(op2.json.aviso.id, oposto.json.aviso.id);
+});
+
+test("criar lista o storage no máximo duas vezes (antes e depois da cota)", async () => {
+  const w = mundo();
+  await w.listar("uid-x");
+  const avs = w.avisos.get("-21:-41");
+  let listas = 0;
+  const list = avs.ctx.storage.list.bind(avs.ctx.storage);
+  avs.ctx.storage.list = async (o) => { listas++; return list(o); };
+  assert.equal((await w.criar("uid-ana", "blitz", P.lat, P.lon)).status, 201);
+  assert.equal(listas, 2);
 });

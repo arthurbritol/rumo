@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   TIPOS, VALIDADE_MS, LIMITE_NAO, RAIO_DUPLICATA_M, RAIO_VOTO_M, MAX_POR_CELULA, MAX_GUARDADOS,
-  ativo, registrarVoto, desmentido, visao, novoAviso, validarCriacao, validarVoto, ID_AVISO_RE,
+  ativo, mesmoSentido, registrarVoto, desmentido, visao, novoAviso, validarCriacao, validarVoto, ID_AVISO_RE,
 } from "../src/avisos-regras.js";
 
 const H = 3_600_000;
@@ -166,4 +166,16 @@ test("rumo: novoAviso guarda; visao devolve inteiro arredondado a 10 graus ou nu
   // o voto preserva o rumo
   const r = registrarVoto(novoAviso({ id: "x", tipo: "blitz", lat: 0, lon: 0, uid: "a", agora: T0, rumo: 270 }), "b", "sim", T0 + 1);
   assert.equal(visao(r, "b").rumo, 270);
+});
+
+test("mesmoSentido: sem rumo em qualquer lado combina; ângulo entre os rumos menor que 90 graus combina", () => {
+  assert.equal(mesmoSentido(null, 90), true);
+  assert.equal(mesmoSentido(90, null), true);
+  assert.equal(mesmoSentido(undefined, undefined), true);
+  assert.equal(mesmoSentido(10, 80), true);
+  assert.equal(mesmoSentido(350, 20), true, "atravessa o 0");
+  assert.equal(mesmoSentido(0, 89.9), true);
+  assert.equal(mesmoSentido(0, 90), false);
+  assert.equal(mesmoSentido(10, 190), false, "pista oposta");
+  assert.equal(mesmoSentido(300, 30), false);
 });
