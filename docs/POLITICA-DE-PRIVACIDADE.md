@@ -77,7 +77,7 @@ ficar invisível fica só no aparelho (ao reinstalar o app, volta ao padrão e a
 ### 6. Avisos da comunidade
 
 Você pode avisar blitz, acidente, buraco, obstáculo na pista ou via alagada. O aviso guarda o tipo e **a posição do ponto
-avisado** (não o seu trajeto) e fica visível para todos por perto, **sem nome e sem qualquer identificador seu**. O
+avisado** (não o seu trajeto), mais o sentido em que você se movia ao avisar (só se estava a 10 km/h ou mais; os outros veem esse sentido arredondado a 10°), e fica visível para todos por perto, **sem nome e sem qualquer identificador seu**. O
 servidor guarda o identificador da sua conta só para impedir voto repetido e limitar o ritmo de avisos e votos; esse
 identificador nunca é enviado a outros usuários e é apagado junto com o aviso. Avisos expiram sozinhos (blitz e acidente em
 3 h, obstáculo em 6 h, via alagada em 12 h, buraco em 14 dias) e somem quando 6 pessoas ou mais votam que o perigo não
